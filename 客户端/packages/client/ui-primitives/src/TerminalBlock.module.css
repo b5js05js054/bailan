@@ -38,7 +38,9 @@
      keep their positions. The banner shares the card's own surface (no banner
      token): the l2 divider below is the section boundary. */
   margin-left: calc(-1 * var(--dsl-terminal-gutter));
-  padding: 9px 14px 9px var(--dsl-terminal-gutter);
+  box-sizing: border-box;
+  min-height: var(--dsw-tool-card-header-height);
+  padding: var(--dsw-tool-card-header-pad) var(--dsw-tool-card-inset) var(--dsw-tool-card-header-pad) var(--dsl-terminal-gutter);
   border-top-left-radius: var(--dsl-terminal-radius);
   border-top-right-radius: var(--dsl-terminal-radius);
   /* A long multi-line command scrolls inside the banner (same cap as the
@@ -151,7 +153,7 @@
    Unset, the max-height is none and the auto overflow never engages. */
 .output {
   max-height: var(--dsl-terminal-output-max-height, none);
-  padding: 12px 14px 12px 0;
+  padding: var(--dsw-tool-card-body-pad) var(--dsw-tool-card-inset) var(--dsw-tool-card-body-pad) 0;
   font: var(--dsl-terminal-font);
   overflow-x: auto;
   overflow-y: auto;
@@ -199,7 +201,7 @@
 }
 
 .empty {
-  padding: 12px 14px 12px 0;
+  padding: var(--dsw-tool-card-body-pad) var(--dsw-tool-card-inset) var(--dsw-tool-card-body-pad) 0;
   font: var(--dsl-terminal-font);
   color: var(--dsw-alias-label-tertiary);
 }

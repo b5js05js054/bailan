@@ -11,10 +11,10 @@
   background: none;
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
-  font-size: var(--dsh-content-font-size, 14px);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
   cursor: pointer;
   text-align: left;
-  transition: color 100ms ease;
+  transition: color 120ms ease;
 }
 
 .root:disabled {
@@ -31,7 +31,7 @@
   height: 14px;
   margin-left: 4px;
   color: inherit;
-  transition: transform 100ms ease;
+  transition: transform 120ms ease;
 }
 
 .root[data-open] .chevron {

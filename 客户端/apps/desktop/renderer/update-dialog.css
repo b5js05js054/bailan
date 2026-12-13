@@ -1,31 +1,53 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
+  --update-bg: #fff;
+  --update-label: #1b1d2a;
+  --update-secondary: #5e647b;
+  --update-subtle: #f2f4fa;
+  --update-border: #e1e5f0;
+  --update-primary: #4d59d9;
+  --update-on-primary: #fff;
+  --update-error: #b12a43;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-  color: #0f1115;
+  color: var(--update-label);
   background: transparent;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --update-bg: #20232e;
+    --update-label: #ebedf5;
+    --update-secondary: #a9afc6;
+    --update-subtle: #282b38;
+    --update-border: #3c4053;
+    --update-primary: #98a3ff;
+    --update-on-primary: #101117;
+    --update-error: #ff9bae;
+  }
+  .close img { filter: invert(1); }
 }
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: grid; place-items: center; isolation: isolate; }
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: rgb(0 0 0 / 24%); }
-main { width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 22px 24px 24px; border-radius: 24px; background: #fff; box-shadow: 0 0 1px rgb(0 0 0 / 20%), 0 0 4px rgb(0 0 0 / 2%), 0 12px 32px rgb(0 0 0 / 8%); }
+main { width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 22px 24px 24px; border-radius: 24px; background: var(--update-bg); box-shadow: 0 0 1px rgb(0 0 0 / 20%), 0 0 4px rgb(0 0 0 / 2%), 0 12px 32px rgb(0 0 0 / 8%); }
 header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 main:focus { outline: none; }
 h1 { margin: 0; min-height: 28px; font-size: 16px; font-weight: 500; line-height: 24px; overflow-wrap: anywhere; }
 p { margin: 0; font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
-#actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; position: sticky; bottom: 0; background: #fff; }
+#actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; position: sticky; bottom: 0; background: var(--update-bg); }
 button { min-height: 44px; padding: 9px 16px; border: 0; border-radius: 12px; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 22px; cursor: pointer; }
-.primary { background: #0f1115; color: #fff; }
-.secondary { background: #f5f5f5; color: inherit; }
-.close { display: grid; place-items: center; flex: none; width: 28px; min-height: 28px; padding: 7px; border-radius: 50%; background: transparent; }
+.primary { background: var(--update-primary); color: var(--update-on-primary); }
+.secondary { background: var(--update-subtle); color: inherit; }
+.close { display: grid; place-items: center; flex: none; width: 28px; min-height: 28px; padding: 7px; border-radius: 50%; corner-shape: round; background: transparent; }
 .close img { width: 14px; height: 14px; }
-button:hover { filter: brightness(0.95); }
-button:focus-visible, summary:focus-visible, pre:focus-visible { outline: 2px solid #4d6bfe; outline-offset: 3px; }
+button:hover:not(:disabled) { filter: brightness(0.95); }
+button:not(:disabled) { transition: background-color 120ms ease; }
+button:focus-visible, summary:focus-visible, pre:focus-visible { outline: 2px solid var(--update-primary); outline-offset: 3px; }
 details { margin-top: 12px; font-size: 13px; line-height: 20px; }
-summary { cursor: pointer; color: #5b6472; }
-pre { margin: 8px 0 0; padding: 10px; max-height: min(180px, 30vh); overflow: auto; border-radius: 8px; background: #f5f5f5; font: 12px/18px monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+summary { cursor: pointer; color: var(--update-secondary); }
+pre { margin: 8px 0 0; padding: 10px; max-height: min(180px, 30vh); overflow: auto; border-radius: 8px; background: var(--update-subtle); font: 12px/18px monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 button:disabled { opacity: 0.5; cursor: default; }
 [hidden] { display: none !important; }
 body.update-dialog { opacity: 0; transition: opacity 150ms ease; }
 body.update-dialog.visible { opacity: 1; }
 @starting-style { body.update-dialog.visible { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { body.update-dialog { transition: none; } }
+@media (prefers-reduced-motion: reduce) { body.update-dialog, button:not(:disabled) { transition: none; } }

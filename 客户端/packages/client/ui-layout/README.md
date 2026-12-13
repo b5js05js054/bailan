@@ -93,7 +93,7 @@ These limits define the current layout behavior. They are current package constr
 
 - **Panel geometry is transient** — reload restores the sidebar default and the right panel hidden; each dragged width is one frame-wide preference, not a per-Session fact.
 - **Extremely narrow windows** — after the right panel closes, the center may still fall below 400px; the left 56px rail remains.
-- **Track and panel travel on one shared curve only while animating** — during a discrete open/close the frame sets `data-animating` and its track transition and the occupant's slide read the same duration and easing variables; an occupant that used its own would detach the panel's edge from the conversation's while squeezing. Drags and instant presentation switches run transition-free, so the curve does not cover them.
+- **Keep the track and panel in sync** — on a discrete toggle, `data-animating` gives the frame tracks and resize handles the same 200ms duration (`--dsw-motion-sidebar`) and easing as the right panel slide. This keeps the panel edge aligned with the conversation. Drags, viewport-driven auto-collapse, instant presentation switches and reduced motion skip the frame transition.
 - **No scroll anchoring during squeeze reflow** — layout changes may move the reader's viewport.
 
 <a id="dev-note"></a>

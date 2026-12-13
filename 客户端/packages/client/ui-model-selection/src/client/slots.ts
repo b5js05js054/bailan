@@ -1,7 +1,7 @@
 /** Composer model selection injection and inline label extension. */
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ModelCatalogModel, ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
-import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelDirectoryState, ModelSelectionDraft } from './directory.ts'
 
 /** Catalog data for a model name inside the composer's existing controls. */
@@ -45,10 +45,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export interface ModelSelectInjected {
   /** Whether this session supports Agent-bound model inspection and selection. */
   available: boolean
-  /** The session's shared directory store (same instance the /model popup reads). */
-  directory: SnapshotStore<ModelDirectoryState>
-  /** Ensure the shared advisory catalog is loaded (errors land on the store). */
-  load: () => void
+  /** The renderer binds the same directory source the /model popup reads. */
+  hooks: { directory: HostObservable<ModelDirectoryState> }
+  /** @param retry - bypass the ready cache when the user retries a catalog failure. */
+  load: (retry?: boolean) => void
   /**
    * Select a complete provider/model/reasoning selection.
    * @param selection - model selection and optional adapter-owned effort.

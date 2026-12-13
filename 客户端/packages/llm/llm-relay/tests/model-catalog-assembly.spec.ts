@@ -111,7 +111,7 @@ async function loadComposition(listing: ModelListing, listingStatus = 200) {
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
   await ctx.loader.await()
   expect(ctx.get('llm')).toBeInstanceOf(LlmRuntime)
-  expect(ctx.llm.listProviders()).toEqual([{ id: 'relay', name: 'BaiLan' }])
+  expect(ctx.llm.listProviders()).toEqual([{ id: 'relay', name: 'DevinHub' }])
   return { ctx, requests }
 }
 
@@ -141,7 +141,7 @@ describe('relay model catalog real Loader composition', () => {
     })
     expect(catalog).toEqual({
       default: selection, routableProviders: ['relay'], failures: [],
-      groups: [{ id: 'relay', name: 'BaiLan', models: [{
+      groups: [{ id: 'relay', name: 'DevinHub', models: [{
         id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×1.3',
         reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'xhigh', name: 'Xhigh' }] },
       }] }],
@@ -185,7 +185,7 @@ describe('relay model catalog real Loader composition', () => {
     const { ctx, requests } = await loadComposition(await modelListing(), 503)
     expect(await buildModelCatalog(ctx, selection)).toEqual({
       default: selection, routableProviders: [], groups: [],
-      failures: [{ id: 'relay', name: 'BaiLan', message: 'llm-relay: model listing failed (HTTP 503)' }],
+      failures: [{ id: 'relay', name: 'DevinHub', message: 'llm-relay: model listing failed (HTTP 503)' }],
     })
     expect(requests.map(request => request.url)).toEqual(['/v1/models'])
   })

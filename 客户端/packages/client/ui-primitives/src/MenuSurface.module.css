@@ -28,6 +28,15 @@
   pointer-events: none;
 }
 
+/* Fade only the material, leaving the anchor and fixed descendants in place. */
+@keyframes materialEnter {
+  from { opacity: 0.72; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .material { animation: materialEnter var(--dsw-motion-overlay) var(--ds-ease-in-out); }
+}
+
 .backing {
   display: none;
 }

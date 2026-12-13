@@ -5,6 +5,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type { RelayLicenseView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RelayAccountInjected } from './RelayAccountSection.tsx'
 import type { RelayAccountKey } from './locales.ts'
+import { SignOutDialog } from './SignOutDialog.tsx'
 import css from './RelayAccountMenu.module.css'
 
 /** Relay launcher composed by the settings shell. */
@@ -32,6 +33,7 @@ export function RelayAccountMenu({
   const profile = view?.account.profile
   const license = view?.license ?? null
   const [open, setOpen] = useState(false)
+  const [signOutRequest, setSignOutRequest] = useState<{ accountId: number | undefined } | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (open && signedIn) void refreshBalance().catch(() => undefined) }, [open, signedIn, refreshBalance])
   const info = signedIn ? [
@@ -40,6 +42,8 @@ export function RelayAccountMenu({
       ? [{ id: 'balance', label: <span className={css.info}>{t('balanceTitle')}: {license.balance.toFixed(2)} {license.currency}</span>, disabled: true }]
       : [],
   ] : []
+  const confirming = signOutRequest !== null && signedIn && signOutRequest.accountId === profile?.id
+  if (signOutRequest !== null && !confirming) setSignOutRequest(null)
   return <div className={css.root}>
     <Menu open={open} side="top" portal autoFocus className={css.anchor}
       anchor={<button ref={trigger} type="button" className={css.trigger} data-collapsed={!wide} aria-label={t('menu')}
@@ -64,7 +68,12 @@ export function RelayAccountMenu({
         if (id === 'user-center' && accountCenterUrl !== undefined) window.open(accountCenterUrl, '_blank', 'noopener,noreferrer')
         else if (id === 'settings') { trigger.current?.focus(); openSettings() }
         else if (id === 'signin') void startSignIn().catch(() => undefined)
-        else if (id === 'signout') void logout().catch(() => undefined)
+        else if (id === 'signout' && signedIn) {
+          trigger.current?.focus()
+          setSignOutRequest({ accountId: profile?.id })
+        }
       }} />
+    {confirming && <SignOutDialog t={t} logout={logout}
+      dismiss={() => { setSignOutRequest(current => current === signOutRequest ? null : current) }} />}
   </div>
 }

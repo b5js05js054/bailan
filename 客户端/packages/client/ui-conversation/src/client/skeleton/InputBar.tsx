@@ -528,6 +528,19 @@ export const InputBar = memo(function InputBar({
           </div>
         </div>
       </div>
+      {variant === 'hero' && !disabled && !running && !activity && empty && draft === '' && input?.phase === 'plain' && (
+        <div className={css.quickTasks} role="group" aria-label={t('hero.quickTasks')}>
+          {(['code', 'analyze', 'fix', 'create', 'explain'] as const).map(task => (
+            <button key={task} type="button" className={css.quickTask} onClick={() => {
+              const snapshot = keyboard?.snapshot
+              if (snapshot === undefined || snapshot.phase !== 'plain' || snapshot.draft !== ''
+                || snapshot.attachmentIds.length > 0 || snapshot.occurrences.length > 0) return
+              const inserted = inputActions?.insertText(t(`hero.prompt.${task}`), { start: 0, end: 0, draftRev: snapshot.draftRev })
+              if (inserted && editor !== null) focusDraftEditor(editor, revealSelection)
+            }}>{t(`hero.task.${task}`)}</button>
+          ))}
+        </div>
+      )}
       <div className={css.dock} data-composer-dock>
         {variant === 'composer' && input !== undefined && sessionId !== undefined
           ? renderSlot('conversation.composer.dock', {})

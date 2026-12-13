@@ -459,8 +459,10 @@ describe('AppFrame right panel presentation', () => {
       const { frame, instance } = mountFrame()
       act(() => { instance.actions.openRightbar(true, false) })
       expect(frame.dataset.animating).toBe('true')
-      // Covered or reduced-motion frames fire no transitionend; the timeout settles.
-      act(() => { vi.advanceTimersByTime(600) })
+      // Without transitionend, leave the 200ms animation a 100ms margin.
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(frame.dataset.animating).toBe('true')
+      act(() => { vi.advanceTimersByTime(100) })
       expect(frame.dataset.animating).toBeUndefined()
     } finally {
       vi.useRealTimers()

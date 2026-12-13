@@ -42,14 +42,13 @@ describe('web e2e: startup auto-selection', () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-first-workspace-stable-tree'))
     await page.locator(`${ROOT_PHASE}[data-phase="hero"]`).waitFor({ timeout: 15_000 })
     const headline = page.getByTestId('hero-headline')
-    // The headline text sits in its own span inside the title group; the fish
-    // hitbox precedes the group, not the text span.
-    const fishHitbox = headline.locator('xpath=../preceding-sibling::span[1]')
-    const fish = fishHitbox.locator('svg')
-    expect(await fish.evaluate(node => getComputedStyle(node).color))
-      .toBe(await headline.evaluate(node => getComputedStyle(node).color))
-    await fishHitbox.hover()
-    expect(await fish.evaluate(node => getComputedStyle(node).animationName)).not.toBe('none')
+    // Brand art stays stationary above the task question and resident composer.
+    const markHitbox = headline.locator('xpath=../preceding-sibling::span[1]')
+    const mark = markHitbox.locator('svg')
+    expect(await mark.getAttribute('width')).toBe('56')
+    expect(await mark.locator('image').getAttribute('href')).toMatch(/^data:image/svg[+]xml;base64,/)
+    await markHitbox.hover()
+    expect(await mark.evaluate(node => getComputedStyle(node).animationName)).toBe('none')
     await page.evaluate(() => {
       const refs = {
         root: document.querySelector('div[data-phase="hero"]'),

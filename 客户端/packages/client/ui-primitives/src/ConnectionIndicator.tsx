@@ -15,8 +15,8 @@ const EXIT_MS = 150
 /**
  * Render an inline connection-recovery control. The outage and retry-attempt
  * states are one button whose static label already names the retry action;
- * clicking it requests an immediate reconnect. The indicator animates in on
- * appearance and fades out for {@link EXIT_MS} before unmounting.
+ * clicking it requests an immediate reconnect. A dismissed indicator becomes
+ * inert immediately and keeps its last appearance for the exit transition.
  * @param props.state - visible outage, retry-attempt, or recovered state.
  * @param props.disconnectedLabel - localized outage text naming the retry action.
  * @param props.connectingLabel - localized retry text followed by the attempt dots.
@@ -43,17 +43,15 @@ export function ConnectionIndicator({
   restartActionLabel: string
   onReconnect: () => void
 }) {
-  const [rendered, setRendered] = useState(state)
+  const [lastVisible, setLastVisible] = useState(state)
+  if (state !== undefined && state !== lastVisible) setLastVisible(state)
+  const rendered = state ?? lastVisible
   const leaving = state === undefined && rendered !== undefined
   useEffect(() => {
-    if (state !== undefined) {
-      setRendered(state)
-      return
-    }
-    if (rendered === undefined) return
-    const timeout = window.setTimeout(() => { setRendered(undefined) }, EXIT_MS)
+    if (!leaving) return
+    const timeout = window.setTimeout(() => { setLastVisible(undefined) }, EXIT_MS)
     return () => { window.clearTimeout(timeout) }
-  }, [state, rendered])
+  }, [leaving])
 
   if (rendered === undefined) return null
   const leavingClass = leaving ? ` ${css.leaving}` : ''
@@ -62,6 +60,7 @@ export function ConnectionIndicator({
       <div
         className={`${css.indicator} ${css.success}${leavingClass}`}
         role="status"
+        aria-hidden={leaving || undefined}
         aria-label={recoveredLabel}
       >
         <span className={css.icon} aria-hidden="true"><IconCheckOutlineRegular size={14} /></span>
@@ -76,6 +75,8 @@ export function ConnectionIndicator({
       type="button"
       className={`${css.indicator} ${css.warning}${leavingClass}`}
       data-phase={rendered}
+      disabled={leaving}
+      aria-hidden={leaving || undefined}
       aria-label={connecting ? restartActionLabel : reconnectActionLabel}
       onClick={onReconnect}
     >

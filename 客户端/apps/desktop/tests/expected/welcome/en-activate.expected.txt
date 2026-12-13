@@ -1,7 +1,8 @@
-BaiLan
-BaiLan
+DevinHub
+
 Activate your benefit pack
 Signed in as user@example.test. Enter a benefit-pack activation code to unlock the free models.
 Enter activation code [text]
 Activate and continue [disabled]
+Continue to workspace
 Use another account

@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   beforeWelcome: vi.fn(async () => {}),
   copy: vi.fn(),
   relayState: vi.fn<() => Promise<RelayWelcomeState>>(),
+  relaySignOut: vi.fn<() => Promise<RelayWelcomeState>>(),
   relayActivate: vi.fn<(cardKey: string) => Promise<{ ok: boolean; message: string }>>(),
   quit: vi.fn(),
   startHost: vi.fn().mockResolvedValue({ url: 'http://127.0.0.1:3080/?token=test', injections: [] }),
@@ -124,7 +125,7 @@ vi.mock('../src/welcome-backend.ts', () => ({
     },
     relay: {
       state: state.relayState,
-      start: vi.fn(), cancel: vi.fn(async () => state.relayState()), signOut: vi.fn(),
+      start: vi.fn(), cancel: vi.fn(async () => state.relayState()), signOut: state.relaySignOut,
       activate: state.relayActivate,
     },
   }),
@@ -147,7 +148,14 @@ vi.mock('../src/welcome-window.ts', () => ({
     state.welcomeLocale = locale
     state.operations = operations
     await state.beforeWelcome()
-    return { once: vi.fn(), close: state.closeWelcome, isDestroyed: () => false,
+    const closed: Array<() => void> = []
+    let destroyed = false
+    state.closeWelcome.mockImplementation(() => {
+      destroyed = true
+      for (const listener of closed) listener()
+    })
+    return { once: (_event: 'closed', listener: () => void) => { closed.push(listener) },
+      close: state.closeWelcome, isDestroyed: () => destroyed,
       show: vi.fn(), focus: vi.fn(), isVisible: () => true, webContents: { send: vi.fn() } }
   },
 }))
@@ -164,7 +172,7 @@ const relay = (over: Partial<RelayWelcomeState> = {}): RelayWelcomeState => ({
   configured: true, signedIn: false, email: '', signIn: { phase: 'idle' }, licensed: false, licenseMessage: '', ...over,
 })
 
-it.each([false, true])('starts welcome onboarding, enters on card activation, and returns after the license lapses (Windows update=%s)', async (updated) => {
+function prepareStartup(updated = false) {
   vi.resetModules()
   vi.clearAllMocks()
   state.preference = 'zh'
@@ -184,6 +192,74 @@ it.each([false, true])('starts welcome onboarding, enters on card activation, an
   vi.stubEnv('DSH_DESKTOP_OPEN_DEVTOOLS', '0')
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
   vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
+}
+
+it('opens the workspace directly on cold start with a signed-in account and no card', async () => {
+  prepareStartup()
+  state.relayReady = true
+  state.relayState.mockResolvedValue(relay({ signedIn: true }))
+  await import('../src/main.ts')
+  await vi.waitFor(() => { expect(state.showWorkspace).toHaveBeenCalledOnce() })
+  expect(state.beforeWelcome).not.toHaveBeenCalled()
+})
+
+it('keeps the unlicensed choice across polls and checks sign-in again when continuing without a card', async () => {
+  prepareStartup()
+  await import('../src/main.ts')
+  await vi.waitFor(() => { expect(state.operations).toBeDefined() })
+  state.relayState.mockResolvedValue(relay({ signedIn: true }))
+  await vi.advanceTimersByTimeAsync(4500)
+  expect(state.closeWelcome).not.toHaveBeenCalled()
+  expect(state.showInactiveWorkspace).not.toHaveBeenCalled()
+  state.relayState.mockResolvedValueOnce(relay())
+  await expect(state.operations!.continueToWorkspace()).rejects.toThrow('sign-in required')
+  expect(state.closeWelcome).not.toHaveBeenCalled()
+  expect(state.showWorkspace).not.toHaveBeenCalled()
+  await state.operations!.continueToWorkspace()
+  expect(state.relayActivate).not.toHaveBeenCalled()
+  expect(state.showWorkspace).toHaveBeenCalledOnce()
+  expect(state.closeWelcome).toHaveBeenCalledOnce()
+})
+
+it('discards a licensed poll from before an account switch and pauses polling until sign-out settles', async () => {
+  prepareStartup()
+  await import('../src/main.ts')
+  await vi.waitFor(() => { expect(state.operations).toBeDefined() })
+  const stale = Promise.withResolvers<RelayWelcomeState>()
+  const signingOut = Promise.withResolvers<RelayWelcomeState>()
+  state.relayState.mockClear().mockReturnValueOnce(stale.promise)
+  state.relaySignOut.mockReturnValueOnce(signingOut.promise)
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(state.relayState).toHaveBeenCalledOnce()
+  const switched = state.operations!.signOut()
+  stale.resolve(relay({ signedIn: true, licensed: true }))
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(state.relayState).toHaveBeenCalledOnce()
+  signingOut.resolve(relay())
+  await switched
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(state.relayState).toHaveBeenCalledTimes(2)
+  expect(state.showInactiveWorkspace).not.toHaveBeenCalled()
+  expect(state.closeWelcome).not.toHaveBeenCalled()
+})
+
+it('ignores a pending continue request after the welcome closes', async () => {
+  prepareStartup(true)
+  await import('../src/main.ts')
+  await vi.waitFor(() => { expect(state.operations).toBeDefined() })
+  const reading = Promise.withResolvers<RelayWelcomeState>()
+  state.relayState.mockReturnValueOnce(reading.promise)
+  const continuing = state.operations!.continueToWorkspace()
+  state.closeWelcome()
+  reading.resolve(relay({ signedIn: true }))
+  await continuing
+  expect(state.quit).toHaveBeenCalledOnce()
+  expect(state.showWorkspace).not.toHaveBeenCalled()
+  expect(state.showInactiveWorkspace).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('enters on card activation and only returns to welcome after sign-out (Windows update=%s)', async (updated) => {
+  prepareStartup(updated)
   const reading = Promise.withResolvers<undefined>()
   const loading = Promise.withResolvers<undefined>()
   state.beforeRead.mockReturnValueOnce(reading.promise)
@@ -221,6 +297,8 @@ it.each([false, true])('starts welcome onboarding, enters on card activation, an
   await expect(state.operations!.copySignInLink()).rejects.toThrow('login link is unavailable')
   expect(state.copy).toHaveBeenCalledOnce()
 
+  state.relayState.mockResolvedValue(relay({ signedIn: true }))
+  await vi.advanceTimersByTimeAsync(1500)
   state.relayActivate.mockResolvedValueOnce({ ok: false, message: 'bad card' })
   expect(await state.operations!.activate('BAD')).toEqual({ ok: false, message: 'bad card' })
   expect(state.showWorkspace).not.toHaveBeenCalled()

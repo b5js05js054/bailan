@@ -1,76 +1,177 @@
 /* The framework-free boot page cannot depend on theme delivery succeeding. */
 
 .boot {
-  --dsh-boot-label-primary: #0f1115;
-  --dsh-boot-label-secondary: #61666b;
+  --dsh-boot-label-primary: #1b1d2a;
+  --dsh-boot-label-secondary: #5e647b;
   --dsh-boot-label-tertiary: #81858c;
   --dsh-boot-border: rgb(0 0 0 / 10%);
-  --dsh-boot-brand: #0f1115;
+  --dsh-boot-brand: #4d59d9;
+  --dsh-boot-bg: #fafbff;
 
   height: 100%;
-  display: grid;
-  place-items: center;
-  background: var(--dsw-alias-bg-base, var(--dsh-boot-bg, Canvas));
+  min-height: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-base, var(--dsh-boot-bg));
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(html:not([data-ds-theme-source])) .boot {
+    --dsh-boot-label-primary: #ebedf5;
+    --dsh-boot-label-secondary: #a9afc6;
+    --dsh-boot-label-tertiary: #adb2b8;
+    --dsh-boot-border: rgb(255 255 255 / 12%);
+    --dsh-boot-brand: #98a3ff;
+    --dsh-boot-bg: #101117;
+  }
 }
 
 :global(body[data-ds-dark-theme]) .boot {
-  --dsh-boot-label-primary: #f9fafb;
-  --dsh-boot-label-secondary: #cfd3d6;
+  --dsh-boot-label-primary: #ebedf5;
+  --dsh-boot-label-secondary: #a9afc6;
   --dsh-boot-label-tertiary: #adb2b8;
   --dsh-boot-border: rgb(255 255 255 / 12%);
-  --dsh-boot-brand: #f9fafb;
+  --dsh-boot-brand: #98a3ff;
+  --dsh-boot-bg: #101117;
+}
+
+/* The entire panorama is paint: it needs no asset fetch, script or animation. */
+.landscape {
+  position: relative;
+  flex: none;
+  height: clamp(96px, 36vh, 300px);
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 12% 33%, white 1px, transparent 1.8px),
+    radial-gradient(circle at 24% 17%, white 0.8px, transparent 1.5px),
+    radial-gradient(circle at 39% 41%, white 1.2px, transparent 2px),
+    radial-gradient(circle at 61% 12%, white 1px, transparent 1.7px),
+    radial-gradient(circle at 73% 37%, white 0.8px, transparent 1.5px),
+    radial-gradient(circle at 89% 21%, white 1.2px, transparent 2px),
+    radial-gradient(ellipse at 72% 108%, rgb(238 181 216 / 80%), transparent 56%),
+    linear-gradient(163deg, #21194e, #555ab2 48%, #b0b5ef);
+}
+
+.landscape::before,
+.landscape::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.landscape::before {
+  clip-path: polygon(0 78%, 10% 55%, 17% 68%, 24% 63%, 32% 77%, 42% 46%, 53% 80%, 64% 53%, 71% 65%, 83% 41%, 94% 69%, 100% 61%, 100% 100%, 0 100%);
+  background: linear-gradient(175deg, #797ebf, #c3c4ea);
+}
+
+.summit {
+  position: absolute;
+  inset: 14% max(4%, calc(50% - 440px)) 0;
+  clip-path: polygon(0 100%, 24% 74%, 30% 76%, 42% 41%, 46% 35%, 53% 0, 62% 44%, 67% 51%, 81% 85%, 100% 100%);
+  background: linear-gradient(145deg, #39385e 40%, #7679ac 82%);
+}
+
+.summit::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  clip-path: polygon(0 0, 53% 0, 51% 29%, 54% 44%, 48% 63%, 54% 100%, 0 100%);
+  background: linear-gradient(155deg, white 27%, #dce0ff 52%, #9a9ac6);
+}
+
+.landscape::after {
+  background:
+    linear-gradient(to bottom, transparent 56%, var(--dsw-alias-bg-base, var(--dsh-boot-bg)) 100%),
+    radial-gradient(ellipse 53% 9% at 3% 72%, rgb(240 240 255 / 88%), transparent),
+    radial-gradient(ellipse 46% 7% at 94% 66%, rgb(233 234 255 / 75%), transparent);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  text-align: center;
+}
+
+.tagline {
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--dsw-alias-label-secondary, var(--dsh-boot-label-secondary));
 }
 
 .card {
   display: flex;
   flex-direction: column;
   align-items: center;
+  box-sizing: border-box;
+  flex: none;
+  width: min(100%, 528px);
+  min-width: 0;
+  margin: clamp(12px, 4vh, 32px) auto 32px;
+  padding-inline: 24px;
   gap: 16px;
 }
 
 .wordmark {
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
   color: var(--dsw-alias-label-primary, var(--dsh-boot-label-primary));
 }
 
 .hint {
   font-size: 12px;
   line-height: 18px;
-  color: var(--dsw-alias-label-tertiary, var(--dsh-boot-label-tertiary));
+  color: var(--dsw-alias-label-secondary, var(--dsh-boot-label-secondary));
 }
 
 .spinner {
   position: relative;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  width: 104px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
   corner-shape: round;
-  border: 2px solid var(--dsw-alias-border-l2, var(--dsh-boot-border));
-  animation: spin 0.8s linear infinite;
+  background: var(--dsw-alias-border-l2, var(--dsh-boot-border));
 }
 
 .spinner::after {
   content: '';
   position: absolute;
-  inset: -2px;
+  inset: 0 auto 0 0;
+  width: var(--dsh-boot-progress, 0%);
   border-radius: inherit;
-  background: conic-gradient(
-    var(--dsw-alias-brand-primary, var(--dsh-boot-brand)) var(--dsh-boot-arc, 72deg),
-    transparent 0
-  );
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
+  background: var(--dsw-alias-state-business-primary, var(--dsh-boot-brand));
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.spinner[data-indeterminate]::after { width: 28%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner::after { transition: width 180ms ease; }
+  .spinner[data-indeterminate]::after { animation: preparing 1.4s ease-in-out infinite; }
+}
+
+@keyframes preparing {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(360%); }
 }
 
 .failed {
-  max-width: 480px;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 40vh;
+  padding: 12px 16px;
+  border-inline-start: 2px solid var(--dsw-alias-state-error-primary, var(--dsh-boot-brand));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--dsh-boot-label-secondary) 8%, transparent);
+  overflow: auto;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -79,7 +180,7 @@
 .failedTitle {
   font-size: 14px;
   line-height: 22px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--dsw-alias-label-primary, var(--dsh-boot-label-primary));
 }
 
@@ -100,4 +201,16 @@
   line-height: 18px;
   color: var(--dsw-alias-label-secondary, var(--dsh-boot-label-secondary));
   white-space: pre-wrap;
+}
+
+@media (max-height: 460px) {
+  .landscape { height: clamp(54px, 19vh, 86px); }
+  .brand { gap: 6px; margin-bottom: 0; }
+  .brand img { width: 48px; height: 48px; }
+}
+
+@media (forced-colors: active) {
+  .landscape { display: none; }
+  .spinner { border: 1px solid CanvasText; }
+  .spinner::after { forced-color-adjust: none; background: Highlight; }
 }

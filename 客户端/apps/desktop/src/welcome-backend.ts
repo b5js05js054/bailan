@@ -63,7 +63,7 @@ function relayState(value: unknown): RelayWelcomeState {
     signIn: {
       phase,
       ...(typeof signIn.authorizeUrl === 'string' ? { authorizeUrl: signIn.authorizeUrl } : {}),
-      ...(phase === 'failed' ? { error: errorOf(signIn.code) } : {}),
+      ...(phase === 'failed' ? { error: signIn.timedOut === true ? 'expired' : errorOf(signIn.code) } : {}),
     },
     licensed: license?.valid === true,
     licenseMessage: typeof license?.message === 'string' ? license.message : '',

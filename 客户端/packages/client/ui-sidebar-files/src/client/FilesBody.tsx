@@ -111,25 +111,37 @@ function Entry({ parent, entry, tree }: { parent: string; entry: WorkspaceDirect
   )
 }
 
+/** Keep the last listing usable without presenting it as a fresh result. */
+function DirectoryFailure({ failure, cached, t }: {
+  failure: RemoteFailure
+  cached: boolean
+  t: TreeContext['t']
+}): ReactNode {
+  return (
+    <li className={css.note} data-files-row="failed" data-files-code={failure.code}>
+      <div role="alert">
+        {failureLine(t, failure)}
+        {cached && <span className={css.stale}>{t('stale')}</span>}
+      </div>
+    </li>
+  )
+}
+
 /** One directory's rows: its state while listing, its entries once listed. */
 function Level({ path, tree }: { path: string; tree: TreeContext }): ReactNode {
   const { state, t } = tree
   const level = state.levels[path]
   if (level === undefined || level.kind === 'loading') {
-    return <li className={css.note} data-files-row="loading">{t('loading')}</li>
+    return <li className={css.note} data-files-row="loading"><span role="status">{t('loading')}</span></li>
   }
-  if (level.kind === 'failed') {
-    return (
-      <li className={css.note} data-files-row="failed" data-files-code={level.failure.code}>
-        {failureLine(t, level.failure)}
-      </li>
-    )
-  }
+  if (level.kind === 'failed') return <DirectoryFailure failure={level.failure} cached={false} t={t} />
   const entries = orderEntries(level.level.entries)
   return (
     <>
-      {level.failure !== undefined && <li className={css.note} data-files-row="failed">{failureLine(t, level.failure)}</li>}
-      {entries.length === 0 && <li className={css.note} data-files-row="empty">{t('empty')}</li>}
+      {level.failure !== undefined && <DirectoryFailure failure={level.failure} cached={entries.length > 0} t={t} />}
+      {level.failure === undefined && entries.length === 0 && (
+        <li className={css.note} data-files-row="empty"><span role="status">{t('empty')}</span></li>
+      )}
       {entries.map(entry => <Entry key={entry.name} parent={path} entry={entry} tree={tree} />)}
       {level.level.truncated && <li className={css.note} data-files-row="truncated">{t('truncated')}</li>}
     </>
@@ -175,7 +187,7 @@ export function FilesBody({
   if (cwd === undefined) {
     return (
       <div className={css.status} data-files-state="no-workspace">
-        <p className={css.statusLine}>{t('noWorkspace')}</p>
+        <p className={css.statusLine} role="status">{t('noWorkspace')}</p>
       </div>
     )
   }

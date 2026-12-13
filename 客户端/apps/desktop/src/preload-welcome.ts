@@ -17,6 +17,7 @@ const api: WelcomeApi = {
   cancelSignIn: () => ipcRenderer.invoke(WELCOME_IPC.cancel) as Promise<RelayWelcomeState>,
   copySignInLink: () => ipcRenderer.invoke(WELCOME_IPC.copyLink) as Promise<void>,
   readRelay: () => ipcRenderer.invoke(WELCOME_IPC.read) as Promise<RelayWelcomeState>,
+  continueToWorkspace: () => ipcRenderer.invoke(WELCOME_IPC.continueToWorkspace) as Promise<void>,
   activate: (cardKey: string) => ipcRenderer.invoke(WELCOME_IPC.activate, cardKey) as Promise<RelayWelcomeActivation>,
   signOut: () => ipcRenderer.invoke(WELCOME_IPC.signOut) as Promise<RelayWelcomeState>,
   onRelayState: (listener) => {

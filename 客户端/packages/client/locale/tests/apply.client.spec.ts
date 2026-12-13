@@ -77,7 +77,7 @@ describe('locale apply', () => {
     ])
     expect(locale.getSnapshot().active).toBe('ja')
     expect(locale.bind(SETTINGS_NS)('language.title')).toBe('言語')
-    expect(locale.bind('common')('brand.localBuild')).toBe('BaiLan')
+    expect(locale.bind('common')('brand.localBuild')).toBe('DevinHub')
     const workspaceNamespace: string = 'workspace'
     const removeWorkspace = locale.register(workspaceNamespace, 'en', { 'session.new': 'New session', 'bailan.only': 'BaiLan only' })
     expect(locale.bind('workspace')('session.new')).toBe('新しいセッション')

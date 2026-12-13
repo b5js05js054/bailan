@@ -53,8 +53,11 @@ export function AppearanceRow({ t, setTheme, useStore }: AppearanceRowComponentP
             aria-pressed={preference === id}
             onClick={() => { setTheme(id) }}
           >
-            <Icon />
-            {t(labelKey)}
+            <span className={css.preview} data-theme={id} aria-hidden="true">
+              <span className={css.previewSidebar} />
+              <span className={css.previewContent}><span /><span /><span /></span>
+            </span>
+            <span className={css.caption}><Icon />{t(labelKey)}</span>
           </button>
         ))}
       </div>

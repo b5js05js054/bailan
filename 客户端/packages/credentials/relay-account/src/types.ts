@@ -27,6 +27,8 @@ export interface RelaySignInView {
   readonly phase: 'idle' | 'waiting-browser' | 'exchanging' | 'failed'
   readonly authorizeUrl?: string
   readonly code?: RelayAccountErrorCode
+  /** True only for a failed local browser sign-in deadline; generic clients receive the `network` code. */
+  readonly timedOut?: true
 }
 
 /** Snapshot of account state; the session token is never part of it. */

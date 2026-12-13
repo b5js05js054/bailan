@@ -1,6 +1,10 @@
 .root {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
+  max-width: min(360px, 45cqw);
 }
 
 /* Figma 313:14108 ToggleButton: 13/20 regular secondary label, 4px gap,
@@ -49,17 +53,11 @@
   white-space: nowrap;
 }
 
-/* Effort value beside the model name (mock's 'High': same 13/20/400, caption
-   tone). Adaptive priority: the huge shrink factor makes the effort absorb
-   all deficit first — it ellipsizes away to nothing before the model name
-   loses a single pixel, and the chevron stays snug throughout. */
-.triggerEffort {
-  flex-shrink: 1000;
-  min-width: 0;
+.effortTrigger { max-width: min(96px, 18cqw); flex: 0 1 auto; }
+.effortCaption {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--dsw-alias-label-caption);
 }
 
 /* The Models glyph replaces the text when the composer row cannot fit it. */
@@ -70,14 +68,13 @@
 
 /* The composer measures expanded row demand and owns these display variables.
    Outside a composer, the trigger retains its text. */
-.triggerLabel,
-.triggerEffort {
+.triggerLabel {
   display: var(--dsh-composer-model-text-display, block);
 }
 
 .chevron {
   flex: 0 0 auto;
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-menu-icon);
   transition: transform 120ms ease;
 }
 
@@ -93,12 +90,11 @@
   z-index: 1100;
   display: flex;
   flex-direction: column;
-  /* Let the visible pane's rows set the card width, but keep pathological ids
-     and narrow screens inside a bounded card where ellipsis remains. */
-  width: max-content;
+  /* A stable column keeps billing aligned while long model names truncate. */
+  width: 360px;
   min-width: min(240px, calc(100vw - 32px));
   max-width: min(420px, calc(100vw - 32px));
-  max-height: min(360px, calc(100vh - 96px));
+  max-height: min(420px, calc(100vh - 48px));
   overflow: hidden;
   padding: 4px;
   /* Surface tokens match the Menu primitive card (ui-primitives
@@ -114,6 +110,11 @@
      styles/scrollbar.css for the rebinding contract). */
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.menu[role='menu'] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .status,
@@ -135,8 +136,8 @@
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-state-error-primary);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .warning {
@@ -151,7 +152,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -205,8 +206,8 @@
 
 .searchRow .search input {
   padding: 0;
-  font-size: 12px;
-  line-height: normal;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .searchRow .search input::placeholder {
@@ -223,12 +224,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: auto;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
   min-height: 34px;
   padding: 5px 7px;
   border: none;
-  border-radius: var(--dsw-radius-md);
+  border-radius: var(--dsw-radius-sm);
   outline: none;
   background: transparent;
   color: inherit;
@@ -261,9 +262,24 @@
 }
 
 .modelLabel {
-  display: inline-flex;
+  display: flex;
+  min-width: 0;
+  width: 100%;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
+}
+
+.labelText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modelLabel > :last-child:not(.labelText) {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .modelName {
@@ -288,50 +304,7 @@
   height: 14px;
 }
 
-/* Two-level root cells use the same compact rhythm as the model rows. */
-.cell {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: auto;
-  min-width: 100%;
-  height: 34px;
-  padding: 0 8px;
-  border: none;
-  border-radius: var(--dsw-radius-md);
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 20px;
-  cursor: pointer;
-  text-align: left;
-  outline: none;
-}
 
-.cell:hover,
-.cell:focus-visible {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.cellLabel {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.cellValue {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.cellChevron {
-  flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  color: var(--dsw-alias-menu-icon);
+@media (prefers-reduced-motion: reduce) {
+  .chevron { transition: none; }
 }

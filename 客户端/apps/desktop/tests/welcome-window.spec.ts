@@ -48,6 +48,7 @@ const operations = {
   cancelSignIn: async () => relayState,
   copySignInLink: async () => undefined,
   readRelay: async () => relayState,
+  continueToWorkspace: async () => {},
   activate: async () => ({ ok: true, message: 'ok' }),
   signOut: async () => relayState,
 }
@@ -121,7 +122,8 @@ describe('desktop welcome window', () => {
     const signOut = vi.fn(operations.signOut)
     const readRelay = vi.fn(operations.readRelay)
     const copySignInLink = vi.fn(operations.copySignInLink)
-    await openWelcomeWindow(resolveDesktopLocale('en'), { ...operations, activate, signOut, readRelay, copySignInLink })
+    const continueToWorkspace = vi.fn(operations.continueToWorkspace)
+    await openWelcomeWindow(resolveDesktopLocale('en'), { ...operations, activate, signOut, readRelay, copySignInLink, continueToWorkspace })
     const own = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
     const read = electron.handlers.get(WELCOME_IPC.read)!
     await expect(read({ ...own, senderFrame: {} })).rejects.toThrow('unowned frame')
@@ -142,8 +144,14 @@ describe('desktop welcome window', () => {
     await expect(copy({ ...own, senderFrame: {} })).rejects.toThrow('unowned frame')
     await copy(own)
     expect(copySignInLink).toHaveBeenCalledOnce()
+    const proceed = electron.handlers.get(WELCOME_IPC.continueToWorkspace)!
+    await expect(proceed({ ...own, senderFrame: {} })).rejects.toThrow('unowned frame')
+    expect(continueToWorkspace).not.toHaveBeenCalled()
+    await proceed(own)
+    expect(continueToWorkspace).toHaveBeenCalledExactlyOnceWith()
     window.once.mock.calls[0]![1]()
     expect(electron.handlers.size).toBe(0)
+    await expect(proceed(own)).rejects.toThrow('unowned frame')
   })
 
   it('does not show a superseded window when its delayed document finishes loading', async () => {
@@ -184,7 +192,7 @@ describe('desktop welcome window', () => {
     expect(electron.handlers.size).toBe(0)
   })
 
-  it('shows the entry until the relay account is signed in with a valid card', () => {
+  it('requires only a signed-in relay account for workspace entry', () => {
     expect(needsWelcome({ relayReady: false })).toBe(true)
     expect(needsWelcome({ relayReady: true })).toBe(false)
   })

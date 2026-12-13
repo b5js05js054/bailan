@@ -32,7 +32,7 @@ export function welcomeWindowOptions(platform: NodeJS.Platform, locale: DesktopL
     } as const : {}),
     ...(platform === 'win32' ? {
       titleBarStyle: 'hidden',
-      titleBarOverlay: { color: '#00000000', symbolColor: '#0F1115', height: 42 },
+      titleBarOverlay: { color: '#00000000', symbolColor: '#FFFFFF', height: 42 },
       backgroundMaterial: 'acrylic',
     } as const : {}),
     webPreferences: {
@@ -52,7 +52,7 @@ let disposeActiveHandlers: (() => void) | undefined
  * Open the process's sole welcome window with desktop-owned operations.
  * Replaces IPC ownership immediately; the caller closes the previous native window.
  * @param locale - shell-owned localized copy.
- * @param operations - credential write and this-launch-only skip actions.
+ * @param operations - Host-backed sign-in, optional activation and signed-in workspace entry.
  * @returns the visible window; a failed load destroys it before rejecting.
  */
 export async function openWelcomeWindow(locale: DesktopLocale, operations: WelcomeOperations): Promise<BrowserWindow> {
@@ -65,7 +65,7 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
     active = false
     for (const channel of [
       WELCOME_IPC.analyticsEnabled, WELCOME_IPC.analytics, WELCOME_IPC.read, WELCOME_IPC.activate,
-      WELCOME_IPC.signOut, WELCOME_IPC.start, WELCOME_IPC.cancel, WELCOME_IPC.copyLink,
+      WELCOME_IPC.continueToWorkspace, WELCOME_IPC.signOut, WELCOME_IPC.start, WELCOME_IPC.cancel, WELCOME_IPC.copyLink,
     ]) {
       ipcMain.removeHandler(channel)
     }
@@ -92,6 +92,7 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
     } else throw new Error('desktop welcome: invalid analytics event')
   })
   ipcMain.handle(WELCOME_IPC.read, async (event) => { assertSender(event); return operations.readRelay() })
+  ipcMain.handle(WELCOME_IPC.continueToWorkspace, async (event) => { assertSender(event); return operations.continueToWorkspace() })
   ipcMain.handle(WELCOME_IPC.activate, async (event, cardKey: unknown) => {
     assertSender(event)
     if (typeof cardKey !== 'string' || cardKey.length > 128) throw new Error('desktop welcome: invalid card key')

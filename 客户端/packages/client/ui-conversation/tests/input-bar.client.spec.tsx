@@ -289,6 +289,36 @@ function writeDraft(shell: SessionInputShell, text: string): void {
   act(() => { shell.setDraft(text) })
 }
 
+describe('hero task starters', () => {
+  it('fills an editable draft without sending and hides after text is inserted', () => {
+    const { view, shell, sink, textarea } = bench({ variant: 'hero' })
+    fireEvent.click(view.getByRole('button', { name: zh['hero.task.code'] }))
+    expect(shell.snapshot.draft).toBe(zh['hero.prompt.code'])
+    expect(sink).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(textarea)
+    expect(view.queryByRole('group', { name: zh['hero.quickTasks'] })).toBeNull()
+  })
+
+  it('does not replace a draft typed after the starter rendered', () => {
+    const { view, shell, sink } = bench({ variant: 'hero' })
+    const starter = view.getByRole('button', { name: zh['hero.task.fix'] })
+    act(() => {
+      shell.setDraft('keep my own text')
+      fireEvent.click(starter)
+    })
+    expect(shell.snapshot.draft).toBe('keep my own text')
+    expect(sink).not.toHaveBeenCalled()
+  })
+
+  it.each([{ variant: 'composer' as const }, { variant: 'hero' as const, draft: 'existing draft' },
+    { variant: 'hero' as const, running: true }, { variant: 'hero' as const, disabled: true }])(
+    'keeps starters out of unavailable or nonempty composers (%j)', options => {
+      const { view } = bench(options)
+      expect(view.queryByRole('group', { name: zh['hero.quickTasks'] })).toBeNull()
+    },
+  )
+})
+
 describe('composer focus handoff', () => {
   it.each(['hero', 'composer'] as const)('focuses the %s editor when its card background is pressed', (variant) => {
     const { view, shell, textarea } = bench({ variant })

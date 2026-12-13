@@ -42,12 +42,13 @@ export class ModelCatalogDirectory {
 
   /**
    * Return the current generation's catalog, sharing its one in-flight load.
+   * @param retry - request the catalog again even if the previous load returned usable groups.
    * @returns the loaded global catalog.
    */
-  load(): Promise<ModelCatalog> {
+  load(retry = false): Promise<ModelCatalog> {
     const state = this.store.getSnapshot()
-    if (state.status === 'ready' && state.value !== null) return Promise.resolve(state.value)
     if (this.inflight !== undefined) return this.inflight
+    if (!retry && state.status === 'ready' && state.value !== null) return Promise.resolve(state.value)
     const generation = this.generation
     this.store.update((draft) => {
       draft.status = 'loading'

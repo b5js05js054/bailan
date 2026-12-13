@@ -23,18 +23,16 @@
   flex-wrap: wrap;
 }
 
-/* Appearance cube (figma '.Selector Cube' 276x82, pad 20/32, centered
- * icon-over-label column, gap 4); flexed down from the figma width so all
- * three sit on one row in the 800 panel, wrapping when narrower. */
+/* Previews wrap without squeezing their localized captions. */
 .themeCube {
   box-sizing: border-box;
-  flex: 1 1 180px;
+  flex: 1 1 128px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 20px 32px;
+  gap: 12px;
+  padding: 12px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-xl);
   background: transparent;
@@ -49,9 +47,27 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* Selected cube: #F5F6F7 fill + #ADB2B8 border (static token — the bluish-400
- * step has no alias-layer name). */
+/* Selection uses the same accent as the workspace navigation. */
 .selected {
-  background: var(--dsw-alias-bg-module-platform);
-  border-color: var(--dsw-static-neutral-bluish-400);
+  background: var(--dsw-specific-sidebar-nav-item-active);
+  border-color: var(--dsw-alias-state-business-primary);
 }
+
+.preview {
+  display: flex;
+  width: 100%;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-preview-light-bg);
+  color: var(--dsw-preview-light-label);
+}
+.preview[data-theme='dark'] { background: var(--dsw-preview-dark-bg); color: var(--dsw-preview-dark-label); }
+.preview[data-theme='system'] { background: linear-gradient(90deg, var(--dsw-preview-light-bg) 50%, var(--dsw-preview-dark-bg) 50%); }
+.previewSidebar { width: 26%; background: var(--dsw-preview-light-sidebar); }
+.preview[data-theme='dark'] .previewSidebar { background: var(--dsw-preview-dark-sidebar); }
+.previewContent { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 7px; padding: 12px; }
+.previewContent > span { height: 4px; border-radius: var(--dsw-radius-xs); background: currentColor; opacity: 0.35; }
+.previewContent > span:first-child { width: 60%; opacity: 0.75; }
+.previewContent > span:last-child { width: 75%; }
+.caption { display: flex; align-items: center; gap: 6px; }

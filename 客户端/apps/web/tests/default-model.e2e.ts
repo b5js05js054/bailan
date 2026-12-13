@@ -107,10 +107,9 @@ describe('web e2e: the composer model switch is the default for later sessions',
     await expect.poll(() => readLabels(trigger)).toEqual([current])
     try {
       await trigger.click()
-      const cell = page.getByRole('menuitem', { name: /^模型/ })
-      expect(await readLabels(cell)).toEqual([current])
-      await cell.click()
       const menu = page.getByRole('menu', { name: '模型', exact: true })
+      expect(await readLabels(menu)).toContainEqual(current)
+      expect(await page.getByRole('menuitem', { name: /^模型/ }).count()).toBe(0)
       await compareOrRefreshGolden(
         fileURLToPath(new URL('./expected/default-model/model-labels.expected.md', import.meta.url)),
         JSON.stringify(await readLabels(menu), null, 2),
@@ -122,14 +121,13 @@ describe('web e2e: the composer model switch is the default for later sessions',
     }
   })
 
-  it.each(['root', 'model'])('reanchors the %s menu when a label grows and shrinks without a window resize', async (pane) => {
+  it('keeps columns stable and reanchors when a label changes height without a window resize', async () => {
     const viewport = page.viewportSize()!
     const trigger = page.getByRole('button', { name: /^选择模型/ })
     try {
       await page.setViewportSize({ width: 390, height: 844 })
       await trigger.click()
-      if (pane === 'model') await page.getByRole('menuitem', { name: /^模型/ }).click()
-      const surface = page.getByRole(pane === 'model' ? 'group' : 'menu', { name: '模型与推理等级', exact: true })
+      const surface = page.getByRole('group', { name: '模型与推理等级', exact: true })
       const label = surface.locator('[data-provider-id="origin-gateway"][data-model-id="origin-large"]')
       await label.waitFor()
       const original = await surface.boundingBox()
@@ -140,13 +138,19 @@ describe('web e2e: the composer model switch is the default for later sessions',
         badge.dataset.modelLabelResizeProbe = ''
         badge.textContent = ' — Provider identification badge with a long channel name'
         node.appendChild(badge)
+        node.style.minHeight = '92px'
       })
-      await expect.poll(async () => (await surface.boundingBox())!.width).toBeGreaterThan(original!.width + 50)
+      await expect.poll(async () => (await surface.boundingBox())!.height).toBeGreaterThan(original!.height)
+      expect((await surface.boundingBox())!.width).toBeCloseTo(original!.width)
       await expect.poll(async () => {
         const box = (await surface.boundingBox())!
         return box.x >= 12 && box.x + box.width <= 378
       }).toBe(true)
-      await label.locator('[data-model-label-resize-probe]').evaluate((node) => { node.remove() })
+      await label.evaluate((node) => {
+        node.querySelector('[data-model-label-resize-probe]')?.remove()
+        node.style.removeProperty('min-height')
+      })
+      await expect.poll(async () => (await surface.boundingBox())!.height).toBeCloseTo(original!.height)
       await expect.poll(async () => (await surface.boundingBox())!.width).toBeCloseTo(original!.width)
       await expect.poll(async () => (await surface.boundingBox())!.x).toBeCloseTo(original!.x)
     } finally {
@@ -224,7 +228,6 @@ describe('web e2e: the composer model switch is the default for later sessions',
     }
     try {
       await page.getByRole('button', { name: /^选择模型/ }).click()
-      await page.getByRole('menuitem', { name: /^模型/ }).click()
       const menu = page.getByRole('group', { name: '模型与推理等级', exact: true })
       const menuSearch = page.getByRole('searchbox', { name: '搜索模型…' })
       const order = await readGroups(menu, 'menuitemradio')
@@ -263,7 +266,6 @@ describe('web e2e: the composer model switch is the default for later sessions',
     try {
       await setModels(false)
       await trigger.click()
-      await page.getByRole('menuitem', { name: /模型/ }).click()
       await expect.poll(() => page.getByRole('menuitemradio').count()).toBe(4)
       expect(await search.count()).toBe(0)
       const current = page.getByRole('menuitemradio', { name: 'Origin Large', exact: true })
@@ -288,7 +290,6 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await page.keyboard.press('Escape')
       await setModels(true)
       await trigger.click()
-      await page.getByRole('menuitem', { name: /模型/ }).click()
       await expect.poll(() => page.getByRole('menuitemradio').count()).toBe(5)
       await search.waitFor()
       await search.press('Escape')
@@ -309,7 +310,6 @@ describe('web e2e: the composer model switch is the default for later sessions',
     try {
       await page.setViewportSize({ width: 1680, height: 220 })
       await trigger.click()
-      await page.getByRole('menuitem', { name: /模型/ }).click()
       const scroller = page.getByRole('menu', { name: '模型', exact: true })
       const headings = surface.locator('section[role="group"] > div')
       const readPinned = () => headings.evaluateAll(nodes => nodes.map(node => node.hasAttribute('data-stuck')))
@@ -335,7 +335,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
           await scroller.evaluate((node) => { node.scrollTop = 10 })
           await expect.poll(readPinned).toEqual([true, false, false])
           expect(await headings.first().evaluate(node => getComputedStyle(node).backgroundColor))
-            .toBe(dark ? 'rgba(48, 49, 54, 0.94)' : 'rgba(248, 249, 250, 0.94)')
+            .toBe(dark ? 'rgba(32, 35, 46, 0.96)' : 'rgba(250, 251, 255, 0.96)')
           await scroller.evaluate((node, top) => { node.scrollTop = top }, secondTop)
           await expect.poll(readPinned).toEqual([false, true, false])
           await scroller.evaluate((node) => { node.scrollTop = 10 })
@@ -357,7 +357,6 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await search.press('Escape')
       await page.keyboard.press('Escape')
       await trigger.click()
-      await page.getByRole('menuitem', { name: /模型/ }).click()
       expect(await search.inputValue()).toBe('')
       await resetScroll()
     } finally {
@@ -387,19 +386,12 @@ describe('web e2e: the composer model switch is the default for later sessions',
     await trigger.waitFor({ timeout: 15_000 })
     expect(await trigger.evaluate(element => getComputedStyle(element).fontWeight)).toBe('400')
     await trigger.click()
-    const modelMenuBounds = await page.getByRole('menu', { name: '模型与推理等级', exact: true }).boundingBox()
+    const modelMenuBounds = await page.getByRole('group', { name: '模型与推理等级', exact: true }).boundingBox()
     const composerBounds = await page.locator('[data-composer-card]').first().boundingBox()
     expect(modelMenuBounds!.width).toBeLessThan(composerBounds!.width)
-    const modelCell = page.getByRole('menuitem', { name: /模型/ })
-    await trigger.press('ArrowDown')
-    expect(await modelCell.evaluate(element => element.matches(':focus-visible'))).toBe(true)
-    expect(await modelCell.evaluate(element => getComputedStyle(element).outlineStyle)).toBe('none')
-    const focusedBackground = await modelCell.evaluate(element => getComputedStyle(element).backgroundColor)
-    await trigger.focus()
-    await modelCell.hover()
-    expect(await modelCell.evaluate(element => getComputedStyle(element).backgroundColor)).toBe(focusedBackground)
-    await modelCell.click()
     const search = page.getByRole('searchbox', { name: '搜索模型…' })
+    await expect.poll(() => search.evaluate(element => element === element.ownerDocument.activeElement)).toBe(true)
+    expect(await page.getByRole('menuitem', { name: /模型/ }).count()).toBe(0)
     const rowIds = await page.getByRole('menuitemradio').evaluateAll(rows => rows.map(row => row.id))
     const initialHighlight = rowIds.indexOf(await search.getAttribute('aria-activedescendant') ?? '')
     expect(initialHighlight).toBeGreaterThanOrEqual(0)
@@ -434,7 +426,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
     expect(searchStyle.background).toBe('rgba(0, 0, 0, 0)')
     expect(searchStyle.radius).toBe('12px')
     expect(searchStyle.padding).toBe('5px 7px')
-    expect(searchStyle.fontSize).toBe('12px')
+    expect(searchStyle.fontSize).toBe('13px')
     const modelWeights = await page.getByRole('menuitemradio').evaluateAll(rows => rows.map(row =>
       getComputedStyle(row.querySelector('span span')!).fontWeight,
     ))
@@ -455,7 +447,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
             headingFills: [...new Set(headings.map(heading => getComputedStyle(heading).backgroundColor))],
             positions: [...new Set(headings.map(heading => getComputedStyle(heading).position))],
             headingRadii: [...new Set(headings.map(heading => getComputedStyle(heading).borderRadius))],
-            optionRadius: getComputedStyle(menu.querySelector('[role="menuitemradio"]')!).borderRadius,
+            headingRadius: getComputedStyle(menu).getPropertyValue('--dsw-radius-md').trim(),
             menuFill: getComputedStyle(menu.querySelector(':scope > [aria-hidden="true"]')!).backgroundColor,
             searchBorder: getComputedStyle(menu.querySelector('input')!.parentElement!).borderColor,
           }
@@ -470,10 +462,10 @@ describe('web e2e: the composer model switch is the default for later sessions',
     for (const palette of headingPalettes) {
       expect(palette.headingFills, `${palette.platform}, dark=${String(palette.dark)}`)
         .toEqual(['rgba(0, 0, 0, 0)'])
-      expect(palette.menuFill).toBe(palette.dark ? 'rgba(67, 69, 74, 0.45)' : 'rgba(248, 249, 250, 0.58)')
+      expect(palette.menuFill).toBe(palette.dark ? 'rgba(32, 35, 46, 0.78)' : 'rgba(250, 251, 255, 0.72)')
       expect(palette.searchBorder).toBe('rgba(0, 0, 0, 0)')
       expect(palette.positions).toEqual(['sticky'])
-      expect(palette.headingRadii).toEqual([palette.platform === 'darwin' ? '0px' : palette.optionRadius])
+      expect(palette.headingRadii).toEqual([palette.platform === 'darwin' ? '0px' : palette.headingRadius])
     }
     await search.fill('zzzz')
     await page.getByText('没有匹配的模型。', { exact: true }).waitFor()

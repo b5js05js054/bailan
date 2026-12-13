@@ -7,6 +7,7 @@ import type {
   RelayShopOrdersResult, RelayView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RelayAccountKey } from './locales.ts'
+import { SignOutDialog } from './SignOutDialog.tsx'
 import css from './RelayAccountSection.module.css'
 
 const BEIJING_TIME = new Intl.DateTimeFormat('sv-SE', {
@@ -104,6 +105,7 @@ function SignedIn(props: RelayAccountSectionProps & { view: RelayView }) {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | undefined>(undefined)
   const license = view.license
   const [shopOpen, setShopOpen] = useState(false)
+  const [confirmingSignOut, setConfirmingSignOut] = useState(false)
   const redeemTopUp = async () => {
     setBusy(true)
     setNotice(undefined)
@@ -124,7 +126,8 @@ function SignedIn(props: RelayAccountSectionProps & { view: RelayView }) {
               <span className={css.name}>{view.account.profile?.email}</span>
             </div>
           </div>
-          <Button variant="outline" onClick={() => { void logout() }}>{t('signOut')}</Button>
+          <Button variant="outline" onClick={event => { event.currentTarget.focus(); setConfirmingSignOut(true) }}>{t('signOut')}</Button>
+          {confirmingSignOut && <SignOutDialog t={t} logout={logout} dismiss={() => { setConfirmingSignOut(false) }} />}
         </div>
       </div>
 

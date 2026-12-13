@@ -527,15 +527,25 @@ button.crumb:hover {
    block for position:fixed descendants (pickers/modals), shrinking them. */
 .composerHero {
   align-self: center;
-  /* figma 75:8208 drew 12 between all three rows; the workspace row now sits
-     8 above the card (its margin-top restores 12 under the hero chrome). */
-  gap: 8px;
+  /* The headline, workspace and input remain one centered stack. */
+  gap: 16px;
   /* Foot inside the centered box floats the stack a bit above true center. */
   padding-bottom: 32px;
   /* Card cap + both clearances: the hero input card lands at exactly the same
      width as the docked composer at every viewport. */
   width: min(calc(var(--dsh-composer-card-max-width) + 2 * var(--dsh-composer-side-clearance)), 100%);
   z-index: 1;
+  position: relative;
+  isolation: isolate;
+}
+
+.composerHero::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -56px -24px -24px;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, transparent), transparent 66%);
 }
 
 .heroWorkspaceRow {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Relay account settings, sidebar launcher and browser links. */
-import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within, act } from '@testing-library/react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RelayAccountMenu } from '../src/client/RelayAccountMenu.tsx'
@@ -93,7 +93,7 @@ it.each([
 })
 
 it('shows the license and balance and reports a refused top-up', async () => {
-  const actions = mount(signedIn)
+  mount(signedIn)
   expect(screen.getByText('a@b.co')).toBeTruthy()
   expect(screen.getByText('ABCD****WXYZ')).toBeTruthy()
   expect(screen.getByText(en.planActive)).toBeTruthy()
@@ -101,8 +101,42 @@ it('shows the license and balance and reports a refused top-up', async () => {
   fireEvent.change(screen.getByPlaceholderText(en.topupPlaceholder), { target: { value: 'TOP' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.redeem })) })
   expect(screen.getByRole('alert').textContent).toBe('bad code')
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.signOut })) })
-  expect(actions.logout).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('confirms sign-out, permits cancellation and reports failures (sidebar=%s)', async menu => {
+  const pending = Promise.withResolvers<void>()
+  const logout = vi.fn<() => Promise<void>>().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined)
+  mount(signedIn, { logout }, menu)
+  const request = () => {
+    if (menu) fireEvent.click(screen.getByRole('button', { name: en.menu }))
+    fireEvent.click(screen.getByRole(menu ? 'menuitem' : 'button', { name: en.signOut }))
+    return within(screen.getByRole('dialog', { name: en.signOutTitle }))
+  }
+  let dialog = request()
+  expect(document.activeElement).toBe(dialog.getByRole('button', { name: en.browserCancel }))
+  fireEvent.click(dialog.getByRole('button', { name: en.browserCancel }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(logout).not.toHaveBeenCalled()
+  dialog = request()
+  fireEvent.click(dialog.getByRole('button', { name: en.signOut }))
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(dialog.getByRole('button', { name: en.working })).toHaveProperty('disabled', true)
+  expect(logout).toHaveBeenCalledTimes(1)
+  await act(async () => { pending.reject(new Error('offline')) })
+  expect(dialog.getByRole('alert').textContent).toBe(en.signOutFailed)
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: en.signOut })) })
+  expect(logout).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('dismisses a sidebar sign-out request when its account disappears', () => {
+  const page = mount(signedIn, {}, true)
+  fireEvent.click(screen.getByRole('button', { name: en.menu }))
+  fireEvent.click(screen.getByRole('menuitem', { name: en.signOut }))
+  page.changeAccount(signedOut)
+  page.changeAccount(signedIn)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(page.logout).not.toHaveBeenCalled()
 })
 
 it('clears the entered top-up code when the signed-in account changes', () => {

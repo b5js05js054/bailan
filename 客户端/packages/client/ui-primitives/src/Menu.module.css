@@ -109,6 +109,12 @@
   text-align: left;
 }
 
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .item:not(:focus-visible) {
+    transition: background-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  }
+}
+
 .item:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
 }

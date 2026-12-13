@@ -215,7 +215,8 @@ export function AppFrame({
       if (event.target === frame && event.propertyName === 'grid-template-columns') settle()
     }
     frame.addEventListener('transitionend', onTransitionEnd)
-    const timer = setTimeout(settle, 600)
+    // Allow 100ms beyond --dsw-motion-sidebar for delayed frames.
+    const timer = setTimeout(settle, 300)
     return () => {
       frame.removeEventListener('transitionend', onTransitionEnd)
       clearTimeout(timer)

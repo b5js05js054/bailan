@@ -6,6 +6,7 @@ import type { DesktopLocale } from './locale.ts'
 /** Private native welcome channels, installed only while its window exists. */
 export const WELCOME_IPC = {
   activate: 'dsh-welcome:activate',
+  continueToWorkspace: 'dsh-welcome:continue-to-workspace',
   signOut: 'dsh-welcome:sign-out',
   read: 'dsh-welcome:read',
   analytics: 'dsh-welcome:analytics',
@@ -16,13 +17,14 @@ export const WELCOME_IPC = {
   state: 'dsh-welcome:state',
 } as const
 
-/** Failure class of a relay sign-in or activation, localized by the renderer. */
-export type RelayWelcomeError = 'not-configured' | 'network' | 'rejected' | 'failed'
+/** Failure class localized by the renderer; 'expired' denotes the local sign-in deadline. */
+export type RelayWelcomeError = 'not-configured' | 'network' | 'rejected' | 'expired' | 'failed'
 
 /** Relay account and card-key facts the welcome window renders; never carries tokens or the card key. */
 export interface RelayWelcomeState {
   /** Whether the Host has a relay backend origin. */
   readonly configured: boolean
+  /** The only account requirement for workspace entry. */
   readonly signedIn: boolean
   readonly email: string
   readonly signIn: {
@@ -30,7 +32,7 @@ export interface RelayWelcomeState {
     readonly authorizeUrl?: string
     readonly error?: RelayWelcomeError
   }
-  /** Signed in with an activated, unexpired card. */
+  /** Whether the existing card is valid. Only controls the optional activation prompt. */
   readonly licensed: boolean
   /** Last backend message about the card, empty when none. */
   readonly licenseMessage: string
@@ -58,6 +60,8 @@ export interface WelcomeOperations {
   copySignInLink(): Promise<void>
   /** @returns the current relay state. */
   readRelay(): Promise<RelayWelcomeState>
+  /** Recheck sign-in and enter without activating a card. Rejects when signed out. */
+  continueToWorkspace(): Promise<void>
   /** @param cardKey - card key to bind to this device. @returns the outcome; success enters the workspace. */
   activate(cardKey: string): Promise<RelayWelcomeActivation>
   /** @returns the state after signing out of the relay account. */
@@ -72,14 +76,14 @@ export type WelcomeApi = DesktopLocale & WelcomeOperations & {
 
 /** Authentication facts supplied at cold start or after a completed sign-out. */
 export interface WelcomeAuthentication {
-  /** Relay account signed in with a valid card key. */
+  /** Relay account signed in under the existing desktop entry policy. */
   readonly relayReady: boolean
 }
 
 /**
  * Decide whether a startup or sign-out requires the welcome entry.
  * @param authentication - current relay facts.
- * @returns true until the relay account is signed in with a valid card key.
+ * @returns true until the relay account is signed in.
  */
 export function needsWelcome(authentication: WelcomeAuthentication): boolean {
   return !authentication.relayReady

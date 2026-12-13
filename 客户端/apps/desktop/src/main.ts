@@ -414,6 +414,15 @@ async function main(): Promise<void> {
   let stopAccount: (() => void) | undefined
   let openedAuthorizeUrl: string | undefined
   let previousRelayReady: boolean | undefined
+  // A poll that predates a welcome action must not restore the previous account or login attempt.
+  let lastWelcomeAction = { pending: false }
+  const runWelcomeAction = async <T>(run: (relay: DesktopWelcomeBackend['relay']) => Promise<T>): Promise<T> => {
+    if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+    if (lastWelcomeAction.pending) throw new Error('desktop welcome: action in progress')
+    const action = { pending: true }
+    lastWelcomeAction = action
+    try { return await run(welcomeBackend.relay) } finally { action.pending = false }
+  }
   const assertProductSender = (event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>): BrowserWindow => {
     assertDesktopSender(event, ['app'])
     if (mainWindow === undefined || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
@@ -464,18 +473,22 @@ async function main(): Promise<void> {
         let polling = true
         let busy = false
         const poll = async (): Promise<void> => {
-          if (busy || quitting) return
+          const action = lastWelcomeAction
+          if (busy || quitting || action.pending) return
           busy = true
           try {
+            const welcome = welcomeWindow
             const state = await relay.state()
-            if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
+            if (!polling || isQuitting() || welcome !== welcomeWindow || action !== lastWelcomeAction) return
+            if (welcome !== undefined && !welcome.isDestroyed()) welcome.webContents.send(WELCOME_IPC.state, state)
             if (state.signIn.phase === 'waiting-browser' && state.signIn.authorizeUrl !== undefined && openedAuthorizeUrl !== state.signIn.authorizeUrl) {
               openedAuthorizeUrl = state.signIn.authorizeUrl
               void shell.openExternal(state.signIn.authorizeUrl).catch(() => undefined)
             }
             if (state.signIn.phase === 'idle') openedAuthorizeUrl = undefined
             const ready = state.signedIn
-            if (ready && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
+            // A valid card skips the optional prompt; sign-in alone still permits workspace entry.
+            if (ready && state.licensed && welcome !== undefined && !welcome.isDestroyed()) await enterWorkspace({ activate: false })
             if (!ready && previousRelayReady === true && enteredWorkspace && !quitting) {
               enteredWorkspace = false
               await showWelcome()
@@ -1068,7 +1081,7 @@ async function main(): Promise<void> {
   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
     : join(process.resourcesPath, 'icon.png')
   app.setAboutPanelOptions({
-    applicationName: 'BaiLan',
+    applicationName: 'DevinHub',
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
@@ -1273,12 +1286,15 @@ async function main(): Promise<void> {
   }
   const enterWorkspace = async ({ activate = true }: { activate?: boolean } = {}): Promise<void> => {
     if (quitting) return
+    const welcome = welcomeWindow
     const window = mainWindow ?? createMainWindow()
     await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return
+    if (welcome !== welcomeWindow || welcome?.isDestroyed()) return
     if (activate) window.show()
     else window.showInactive()
     enteredWorkspace = true
+    previousRelayReady = true
     if (welcomeWindow !== undefined) {
       welcomeWindow.close()
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
@@ -1303,17 +1319,11 @@ async function main(): Promise<void> {
       return Promise.resolve()
     }
     openingWelcome ??= (async () => {
-      welcomeWindow = await openWelcomeWindow(locale, {
+      const window: BrowserWindow = await openWelcomeWindow(locale, {
         analytics: track,
         analyticsEnabled: () => Promise.resolve(analyticsEnabled),
-        startSignIn: async () => {
-          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
-          return welcomeBackend.relay.start()
-        },
-        cancelSignIn: async () => {
-          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
-          return welcomeBackend.relay.cancel()
-        },
+        startSignIn: () => runWelcomeAction(relay => relay.start()),
+        cancelSignIn: () => runWelcomeAction(relay => relay.cancel()),
         copySignInLink: async () => {
           const state = await welcomeBackend?.relay.state()
           if (state?.signIn.phase !== 'waiting-browser' || state.signIn.authorizeUrl === undefined) throw new Error('desktop welcome: login link is unavailable')
@@ -1323,18 +1333,20 @@ async function main(): Promise<void> {
           if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
           return welcomeBackend.relay.state()
         },
-        activate: async (cardKey) => {
-          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
-          const outcome = await welcomeBackend.relay.activate(cardKey)
-          if (outcome.ok) await enterWorkspace()
+        continueToWorkspace: () => runWelcomeAction(async (relay) => {
+          const state = await relay.state()
+          if (window !== welcomeWindow || window.isDestroyed() || enteredWorkspace) return
+          if (!state.signedIn) throw new Error('desktop welcome: sign-in required')
+          await enterWorkspace()
+        }),
+        activate: (cardKey) => runWelcomeAction(async (relay) => {
+          const outcome = await relay.activate(cardKey)
+          if (outcome.ok && window === welcomeWindow && !window.isDestroyed()) await enterWorkspace()
           return outcome
-        },
-        signOut: async () => {
-          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
-          return welcomeBackend.relay.signOut()
-        },
+        }),
+        signOut: () => runWelcomeAction(relay => relay.signOut()),
       })
-      const window = welcomeWindow
+      welcomeWindow = window
       window.once('closed', () => {
         if (!enteredWorkspace) void welcomeBackend?.relay.cancel().catch(() => undefined)
       })

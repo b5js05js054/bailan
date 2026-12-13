@@ -92,14 +92,14 @@
 }
 
 /* Process rows sit 6px apart; an Assistant response is separated from its
-   neighbours by 12px. */
+   neighbours by 16px. */
 .flowItem[data-chat-group-part="response"] {
-  --dsh-chat-flow-gap: 12px;
+  --dsh-chat-flow-gap: 16px;
 }
 
 :is(.column, :global([data-slot="conversation.chat.flow"])) > [data-chat-group-part="response"]:not([hidden]):not(:empty)
   + :not([hidden]):not(.flowItem:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty))):not(.running) {
-  --dsh-chat-flow-gap: 12px;
+  --dsh-chat-flow-gap: 16px;
 }
 
 /* Settled-flow identity boundary. It is neutral until it becomes the natural
@@ -162,7 +162,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  --dsh-chat-flow-gap: 12px;
+  --dsh-chat-flow-gap: 16px;
   --dsw-alias-label-shimmer: var(--dsw-alias-label-deep-diving-shimmer);
   color: var(--dsw-alias-label-deep-diving);
   font-size: calc(var(--dsh-content-font-size, 14px) - 2px);

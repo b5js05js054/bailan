@@ -32,6 +32,22 @@ describe('ModelCatalogDirectory', () => {
     expect(models).toHaveBeenCalledTimes(2)
   })
 
+  it('retries a partial catalog without blanking usable rows or starting a second request', async () => {
+    const partial = { ...catalog('usable'), failures: [{ id: 'other', name: 'Other', message: 'offline' }] }
+    const next = Promise.withResolvers<unknown>()
+    const models = vi.fn().mockResolvedValueOnce({ ok: true, value: partial }).mockReturnValueOnce(next.promise)
+    const subject = directory(models)
+    await subject.load()
+    expect(await subject.load()).toEqual(partial)
+    expect(models).toHaveBeenCalledTimes(1)
+    const retry = subject.load(true)
+    expect(subject.load(true)).toBe(retry)
+    expect(subject.store.getSnapshot()).toMatchObject({ status: 'loading', value: partial })
+    next.resolve({ ok: true, value: catalog('recovered') })
+    await expect(retry).resolves.toEqual(catalog('recovered'))
+    expect(models).toHaveBeenCalledTimes(2)
+  })
+
   it('does not publish a successful result from an invalidated generation', async () => {
     const first = Promise.withResolvers<unknown>()
     const second = Promise.withResolvers<unknown>()

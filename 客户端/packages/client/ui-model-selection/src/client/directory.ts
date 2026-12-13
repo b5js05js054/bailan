@@ -35,13 +35,15 @@ export interface ModelDirectoryState {
   pending: ModelSelectionDraft | null
   /** Whole-request or selection failure text; null when none. */
   error: string | null
+  /** Shared catalog failure, independent of a concurrent selection outcome. */
+  catalogError: string | null
 }
 
 /** One session's shared directory controller; disposed with the session scope. */
 export class ModelDirectory {
   /** The shared snapshot both entries render from (uSES-safe store). */
   readonly store: SnapshotStore<ModelDirectoryState> = createSnapshotStore<ModelDirectoryState>({
-    current: null, routable: null, groups: [], failures: [], status: 'idle', pending: null, error: null,
+    current: null, routable: null, groups: [], failures: [], status: 'idle', pending: null, error: null, catalogError: null,
   })
 
   /** Latest selection operation wins; an older response never overwrites a newer one. */
@@ -75,11 +77,12 @@ export class ModelDirectory {
 
   /**
    * Ensure the Host generation's shared available catalog is loaded.
-   * @returns the fresh directory value.
+   * @param retry - bypass the ready catalog on explicit retry; concurrent reads still share a request.
+   * @returns the directory after the load.
    */
-  async load(): Promise<ModelDirectoryState> {
+  async load(retry = false): Promise<ModelDirectoryState> {
     this.assertAvailable()
-    await this.catalog.load()
+    await this.catalog.load(retry)
     this.syncInputs()
     return this.store.getSnapshot()
   }
@@ -176,6 +179,7 @@ export class ModelDirectory {
         status: catalog.status === 'error' ? 'error' : 'loading',
         pending: this.store.getSnapshot().pending,
         error: catalog.error,
+        catalogError: catalog.error,
       })
       return
     }
@@ -193,6 +197,7 @@ export class ModelDirectory {
         : 'ready',
       pending: this.store.getSnapshot().pending,
       error: null,
+      catalogError: null,
     })
   }
 }

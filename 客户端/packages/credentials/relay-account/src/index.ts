@@ -85,7 +85,7 @@ export interface Config {
   requestTimeoutMs?: number
   /** Deadline for the registration upload. */
   uploadTimeoutMs?: number
-  /** How long a browser sign-in waits for the authorization callback. */
+  /** Local deadline for browser authorization, including the callback and token exchange. */
   signInTimeoutMs?: number
 }
 /** Validated options. */
@@ -100,6 +100,13 @@ export const Config = Schema.object({
 
 const IDLE: RelayUploadProgress = { phase: 'idle', sent: 0, total: 0 }
 const SIGN_IN_IDLE: RelaySignInView = { phase: 'idle' }
+const SIGN_IN_TIMEOUT = Symbol('sign-in timeout')
+
+function signInFailure(signal: AbortSignal, error: unknown): RelaySignInView {
+  if (signal.reason === SIGN_IN_TIMEOUT) return { phase: 'failed', code: 'network', timedOut: true }
+  if (signal.aborted) return SIGN_IN_IDLE
+  return { phase: 'failed', code: error instanceof RelayAccountError ? error.code : 'network' }
+}
 
 /**
  * Sniff an image type from its leading bytes.
@@ -290,6 +297,7 @@ export class RelayAccount extends Service {
   /**
    * Begin browser authorization (OAuth code + PKCE) against the website; returns immediately.
    * `getState().signIn` publishes progress and the authorization URL. Saving the session redirects the browser to the account center.
+   * Hitting the local deadline publishes a retryable failure with `signIn.timedOut`; cancelling returns to idle.
    * @returns the snapshot, with `signIn.authorizeUrl` set; an already-running attempt is joined.
    * @throws RelayAccountError `not-configured` without a backend origin.
    */
@@ -301,7 +309,7 @@ export class RelayAccount extends Service {
     const verifier = randomBytes(32).toString('base64url')
     const state = randomBytes(24).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
-    const timer = setTimeout(() => { abort.abort() }, this.signInTimeout)
+    const timer = setTimeout(() => { abort.abort(SIGN_IN_TIMEOUT) }, this.signInTimeout)
     try {
       const listener = await openCallback(state, abort.signal)
       const authorize = new URL(this.accountCenterUrl)
@@ -311,13 +319,13 @@ export class RelayAccount extends Service {
     } catch (error) {
       clearTimeout(timer)
       this.signInAbort = undefined
-      this.setSignIn({ phase: 'failed', code: 'network' })
+      this.setSignIn(signInFailure(abort.signal, error))
       throw error
     }
     return this.getState()
   }
 
-  /** Abandon a running browser sign-in; idle is a no-op. */
+  /** Abandon a running browser sign-in without reporting a timeout; idle is a no-op. */
   cancelSignIn(): void { this.signInAbort?.abort() }
 
   private async finishSignIn(listener: CallbackListener, verifier: string, abort: AbortController, timer: NodeJS.Timeout): Promise<void> {
@@ -333,8 +341,7 @@ export class RelayAccount extends Service {
       this.setSignIn(SIGN_IN_IDLE)
       listener.finish(this.accountCenterUrl)
     } catch (error) {
-      if (abort.signal.aborted) this.setSignIn(SIGN_IN_IDLE)
-      else this.setSignIn({ phase: 'failed', code: error instanceof RelayAccountError ? error.code : 'network' })
+      this.setSignIn(signInFailure(abort.signal, error))
       listener.finish()
     } finally {
       clearTimeout(timer)

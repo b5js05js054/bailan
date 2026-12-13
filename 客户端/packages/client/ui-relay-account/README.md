@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Adds a Relay account section to Settings. Signed out, it offers sign-in and registration (email, password, optional avatar). Signed in, the benefit pack card shows the free-model entitlement and its expiry. The balance card accepts top-up codes for the premium-model wallet. The shop sells benefit packs for balance or product activation codes. The account menu and the usage section open the website’s user center for personal usage, model prices and the opt-in leaderboard. While an account is signed in, the plugin also shows the announcement the operator publishes as a banner at the top of the window.
+Adds a Relay account section to Settings. Signed out, it opens browser authorization through the configured website. Signed in, the benefit pack card shows the free-model entitlement and its expiry. The balance card accepts top-up codes for the premium-model wallet. The shop sells benefit packs for balance or product activation codes. The account menu and the usage section open the website’s user center for personal usage, model prices and the opt-in leaderboard. While an account is signed in, the plugin also shows the announcement the operator publishes as a banner at the top of the window.
 
 ## Table of Contents
 
@@ -21,7 +21,7 @@ Adds a Relay account section to Settings. Signed out, it offers sign-in and regi
 <a id="use-this-package"></a>
 ## Use this package
 
-Enable the plugin together with `relay-account`, `relay-license`, and `relay-controller`; `web-app` enables all four. The section follows the Remote `relay.watch` stream. Rejections show the backend message; network, expiry, and image failures show localized copy. Before calling the Host, the page checks the email form, a minimum password length of 6, and the confirmation.
+Enable the plugin together with `relay-account`, `relay-license`, and `relay-controller`; `web-app` enables all four. The section follows the Remote `relay.watch` stream. Rejections show the backend message; network, expiry, and image failures show localized copy. Browser authentication stays outside the client. Sign out from either the sidebar or Settings requires confirmation. Cancel leaves the account unchanged; an unconfirmed result stays in the dialog. The signed-in page separates identity, free-model benefit pack, premium wallet and shop into theme-aware cards. Forms and order rows wrap in narrow settings panels; expiry and balance keep separate meanings.
 
 The announcement banner needs no configuration. It shows the title, text, and level the operator publishes in the backend admin, appears within about five seconds of being enabled, follows edits, and disappears once the operator withdraws it. Closing the banner hides that announcement on this device until its title, text, or level changes, or until it is withdrawn and published again.
 

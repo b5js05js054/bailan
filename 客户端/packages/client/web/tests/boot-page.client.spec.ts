@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BootPage } from '../src/boot-page.ts'
 
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals() })
 
 function mount() {
   const el = document.createElement('div')
@@ -11,10 +11,23 @@ function mount() {
 }
 
 describe('BootPage', () => {
+  it('uses the browser language before client dictionaries activate', () => {
+    vi.stubGlobal('navigator', { languages: ['zh-CN', 'en'], language: 'zh-CN' })
+    const { el, page } = mount()
+    expect(el.textContent).toContain('让想法，成为现实。')
+    expect(el.querySelector('[role="status"]')?.textContent).toBe('正在准备工作区…')
+    const progress = el.querySelector('[role="progressbar"]')
+    expect(progress?.getAttribute('aria-label')).toBe('正在准备工作区…')
+    expect(progress?.hasAttribute('aria-valuenow')).toBe(false)
+    page.fail('connection refused')
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('工作区加载失败')
+    expect(el.querySelector('[role="progressbar"]')).toBeNull()
+  })
+
   it('draws the loading skeleton before any plugin state arrives', () => {
     const { el } = mount()
     expect(el.firstElementChild?.getAttribute('data-dsh-boot')).toBe('')
-    expect(el.textContent).toContain('BAILAN')
+    expect(el.textContent).toContain('DevinHub')
     expect(el.textContent).toContain('Loading plugins…')
   })
 
@@ -22,13 +35,14 @@ describe('BootPage', () => {
     const { el, page } = mount()
     page.setTotal(2)
     const spinner = el.querySelector<HTMLElement>('[data-dsh-boot-spinner]')
-    expect(spinner?.style.getPropertyValue('--dsh-boot-arc')).toBe('72deg')
+    expect(spinner?.style.getPropertyValue('--dsh-boot-progress')).toBe('0%')
     page.setState('a', 'active')
-    expect(spinner?.style.getPropertyValue('--dsh-boot-arc')).toBe('180deg')
+    expect(spinner?.style.getPropertyValue('--dsh-boot-progress')).toBe('50%')
+    expect(spinner?.getAttribute('aria-valuenow')).toBe('50')
     page.setState('b', 'loading')
     expect(el.querySelector('[data-dsh-boot-spinner]')).toBe(spinner)
     page.setState('b', 'active')
-    expect(spinner?.style.getPropertyValue('--dsh-boot-arc')).toBe('288deg')
+    expect(spinner?.style.getPropertyValue('--dsh-boot-progress')).toBe('100%')
     expect(el.textContent).toContain('Loading plugins…')
     expect(el.textContent).not.toContain('Failed to load plugins')
   })

@@ -286,9 +286,9 @@
   min-width: 0;
   height: 24px;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 24px;
-  letter-spacing: 0.04em;
+  letter-spacing: -0.02em;
 }
 
 .fallbackBrandName {
@@ -405,10 +405,10 @@
   padding: 8px 12px;
   margin: 0 2px 12px;
   box-sizing: border-box;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 0;
   border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-button-elevated-fill);
-  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-specific-sidebar-nav-item-active-accent);
+  color: var(--dsw-alias-state-business-primary);
   font-size: 14px;
   font-weight: 500;
   line-height: 22px;
@@ -417,7 +417,7 @@
 }
 
 .newSession:hover {
-  background: var(--dsw-alias-button-floating-hover);
+  background: var(--dsw-specific-sidebar-nav-item-active);
 }
 
 /* macOS: the themed elevated fill reads as a foreign slab on the vibrancy

@@ -33,9 +33,10 @@ Set `relayURL` to the relay server origin; a trailing `/v1` is accepted. Activat
 | Field | Default | Meaning |
 |---|---|---|
 | `relayURL` | required | Relay server origin |
-| `displayName` | `Relay` | Name shown in model pickers |
+| `displayName` | `DevinHub` | Name shown in model pickers |
 | `modelsMaxAgeMs` | `600,000` | Listing age after which the next access refreshes it |
 | `modelsTimeoutMs` | `10,000` | Deadline of one listing request |
+| `modelsPollMs` | `15,000` | Host background refresh interval; `0` disables polling |
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

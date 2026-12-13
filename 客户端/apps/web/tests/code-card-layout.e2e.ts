@@ -93,6 +93,20 @@ describe('web e2e: code-card layout', () => {
     try { await browser?.close() } finally { await scaffold?.close() }
   })
 
+  it('keeps the read and edit headers on the same inset and visible divider', async () => {
+    const headers = await page.locator('[data-read] [data-code-block-banner], [data-diff] [data-code-block-banner]').evaluateAll(nodes => nodes.map(node => {
+      const style = getComputedStyle(node)
+      return { inset: style.paddingInlineStart, height: node.getBoundingClientRect().height, divider: parseFloat(style.borderBottomWidth) }
+    }))
+    expect(headers).toHaveLength(3)
+    for (const header of headers) {
+      expect(header.inset).toBe('16px')
+      expect(header.height).toBeGreaterThanOrEqual(38)
+      expect(header.divider).toBeGreaterThan(0)
+      expect(header.divider).toBeLessThanOrEqual(1)
+    }
+  })
+
   it.each(OFFSETS)('keeps offset %i line numbers clear of aligned source in both wrap modes', async (offset) => {
     onTestFailed(() => saveFailureShot(page, `code-card-offset-${offset}`))
     const card = page.locator('[data-read]').filter({ hasText: `offset-${offset}.txt` })

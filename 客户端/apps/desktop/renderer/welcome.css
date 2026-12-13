@@ -1,20 +1,21 @@
 @import url('./assets/window-material.css');
 
-/* Figma 2121:39336 / 2138:44626, Platform modes. Native material supplies the blur. */
+/* Aurora welcome surface; native material supplies the window blur. */
 body {
   color-scheme: light dark;
-  --dsw-alias-label-primary: #0f1115;
-  --dsw-alias-label-secondary: #61666b;
+  --dsw-alias-label-primary: #1b1d2a;
+  --dsw-alias-label-secondary: #5e647b;
   --dsw-alias-label-tertiary: #81858c;
   --dsw-alias-label-primary-inverted: #fff;
-  --dsw-alias-brand-primary: var(--dsw-alias-label-primary);
-  --dsw-alias-button-primary-hover: #43454a;
+  --dsw-alias-brand-primary: #4d59d9;
+  --welcome-error: #b12a43;
+  --dsw-alias-button-primary-hover: #3c48c3;
   --dsw-alias-button-elevated-fill: #fff;
   --dsw-alias-button-floating-hover: #f1f3f5;
   --dsw-alias-border-l2: #0000001a;
   --dsw-alias-border-l4: #00000029;
   --dsw-alias-label-caption: #adb2b8;
-  --welcome-tint: var(--dsw-desktop-window-tint);
+  --welcome-tint: color-mix(in srgb, #fafbff 90%, var(--dsw-desktop-window-tint));
   --ds-transition-duration: 0.2s;
   --ds-transition-duration-slow: 0.3s;
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
@@ -24,12 +25,15 @@ body {
 
 @media (prefers-color-scheme: dark) {
   body {
-    --dsw-alias-label-primary: #f9fafb;
-    --dsw-alias-label-secondary: #cfd3d6;
+    --dsw-alias-label-primary: #ebedf5;
+    --dsw-alias-label-secondary: #a9afc6;
     --dsw-alias-label-tertiary: #adb2b8;
-    --dsw-alias-label-primary-inverted: #353638;
-    --dsw-alias-button-primary-hover: #ebeef2;
-    --dsw-alias-button-elevated-fill: #43454a;
+    --dsw-alias-label-primary-inverted: #101117;
+    --dsw-alias-brand-primary: #98a3ff;
+    --welcome-error: #ff9bae;
+    --welcome-tint: color-mix(in srgb, #101117 90%, var(--dsw-desktop-window-tint));
+    --dsw-alias-button-primary-hover: #acb5ff;
+    --dsw-alias-button-elevated-fill: #20232e;
     --dsw-alias-button-floating-hover: #353638;
     --dsw-alias-border-l2: #ffffff1f;
     --dsw-alias-border-l4: #ffffff33;
@@ -61,18 +65,20 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 6px 16px;
+  position: relative;
   background: var(--welcome-tint);
   color: var(--dsw-alias-label-primary);
-  font-family: var(--dsw-font-family-brand);
-  font-weight: 300;
+  font-family: var(--dsw-font-family);
+  font-weight: 400;
   user-select: none;
   -webkit-font-smoothing: antialiased;
 }
 
 .titlebar {
-  flex: 0 0 36px;
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  z-index: 1;
   app-region: drag;
 }
 
@@ -80,10 +86,11 @@ body {
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-rows: 40px minmax(0, 1fr) 104px;
+  grid-template: min(40vh, 280px) minmax(min-content, 1fr) auto / minmax(0, 1fr);
   justify-items: center;
   align-items: center;
-  padding: 24px 48px 76px;
+  overflow-y: auto;
+  padding-bottom: 56px;
 }
 
 .welcome > .tagline,
@@ -96,8 +103,12 @@ body {
 .brand {
   display: block;
   flex: none;
+  grid-row: 1;
+  grid-column: 1;
   width: 100%;
-  height: 40px;
+  height: 100%;
+  mask-image: linear-gradient(to bottom, black 66%, transparent);
+  app-region: drag;
   user-select: none;
   -webkit-user-drag: none;
 }
@@ -106,10 +117,10 @@ body {
   margin: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 24px;
-  font-weight: 300;
+  font-weight: 400;
   line-height: 40px;
   text-align: center;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .tagline h1,
@@ -118,17 +129,34 @@ body {
   font: inherit;
 }
 
+.tagline h1 {
+  font-size: 28px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.tagline p {
+  margin-top: 8px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.browser-hint {
+  margin: 0;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+  font: 400 13px/20px var(--dsw-font-family);
+}
+
 .tagline em {
   color: var(--dsw-alias-label-primary);
   font-family: var(--dsw-font-family-brand);
-  font-size: 26px;
+  font-size: inherit;
   font-style: normal;
   font-weight: 500;
 }
 
-:lang(en) .tagline em {
-  font-size: inherit;
-}
+.welcome > :not(.brand) { max-width: calc(100% - 48px); overflow-wrap: anywhere; }
 
 .actions {
   position: relative;
@@ -139,17 +167,19 @@ body {
   flex: none;
   flex-direction: column;
   gap: 16px;
-  width: 240px;
+  width: 320px;
+  min-height: 108px;
 }
 
 .actions button {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  height: 44px;
+  height: 46px;
   padding: 8px 16px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 12px;
   font-family: var(--dsw-font-family);
   font-size: 14px;
   font-weight: 500;
@@ -190,10 +220,7 @@ body {
 }
 
 .actions .back {
-  position: absolute;
-  top: calc(100% + 16px);
-  left: 50%;
-  transform: translateX(-50%);
+  align-self: center;
   white-space: nowrap;
   min-width: 58px;
   height: 28px;
@@ -229,12 +256,21 @@ body {
   background: var(--dsw-alias-button-floating-hover);
 }
 
+.welcome:has(.key-form) {
+  padding-bottom: 32px;
+}
+
 .key-form {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 40px;
-  width: 440px;
+  gap: 16px;
+  width: 360px;
+  padding-block: 12px;
+}
+
+#key-actions {
+  gap: 12px;
 }
 
 .key-heading {
@@ -287,6 +323,7 @@ body {
 
 .key-field input:focus {
   border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent);
 }
 
 .key-field input::placeholder {
@@ -295,11 +332,8 @@ body {
 }
 
 .key-error {
-  position: absolute;
-  top: 100%;
-  width: 100%;
   margin: 8px 0 0;
-  color: var(--dsw-alias-label-primary);
+  color: var(--welcome-error);
   font-size: 14px;
   line-height: 22px;
 }
@@ -315,20 +349,20 @@ body {
 
 .auth-expired { gap: 12px; padding-top: 28px; }
 #auth-status { font-size: 20px; line-height: 24px; font-weight: 400; letter-spacing: normal; }
-.auth-expired p { line-height: 16px; letter-spacing: normal; }
+.auth-expired p { line-height: 22px; letter-spacing: normal; }
 
 
-.auth-waiting { gap: 12px; padding-top: 28px; }
-.auth-waiting p { line-height: 16px; letter-spacing: normal; }
+.auth-waiting { gap: 12px; padding-block: 16px; }
+.auth-waiting p { line-height: 22px; letter-spacing: normal; }
 .auth-waiting .copy-link {
-  margin-top: 20px;
+  margin-top: 8px;
   padding: 0;
   width: 240px;
   min-height: 17px;
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-brand-primary);
   font-family: inherit;
   font-weight: inherit;
   font-size: 14px;

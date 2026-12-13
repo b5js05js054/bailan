@@ -70,6 +70,15 @@ describe('desktop welcome Web operations', () => {
     })
   })
 
+  it('distinguishes the local sign-in deadline from an ordinary transport failure', async () => {
+    const host = transport()
+    const backend = await connectDesktopWelcome(url, host.send)
+    host.relay.account.signIn = { phase: 'failed', code: 'network', timedOut: true }
+    expect((await backend.relay.state()).signIn).toEqual({ phase: 'failed', error: 'expired' })
+    host.relay.account.signIn = { phase: 'failed', code: 'network' }
+    expect((await backend.relay.state()).signIn).toEqual({ phase: 'failed', error: 'network' })
+  })
+
   it('shows a refused sign-in start as a failed attempt with a localized class', async () => {
     const host = transport()
     host.relay.startResult = { ok: false, code: 'not-configured' }

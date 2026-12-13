@@ -179,9 +179,9 @@ export function apply(ctx: ClientContext): void {
         const available = sessions.subagentAddress(sessionId) === undefined
         return {
           available,
-          directory: directory.store,
-          load: () => {
-            if (available) directory.load().catch(() => { /* surfaced on the store */ })
+          hooks: { directory: directory.store },
+          load: retry => {
+            if (available) directory.load(retry).catch(() => { /* surfaced on the store */ })
           },
           select: (selection: ModelSelectionDraft) => available
             ? directory.select(selection)

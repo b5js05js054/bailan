@@ -25,6 +25,8 @@ kind: "package-reference"
 
 `RelayAccount` 提供 `getState`、`getToken`、`startSignIn`（浏览器 PKCE 授权，经一次性回环回调）、`cancelSignIn`、`login`、`register`（可选头像图片）、`refresh`、`logout`，以及背景图操作 `setBackground`、`readBackground` 和 `clearBackground`。状态变化会触发 `relay-account/changed`。返回的 `RelayAccountView` 包含资料和过期时间，不含令牌。失败以 `RelayAccountError` 抛出，错误码由界面本地化：`not-configured`、`network`、`unauthorized`、`rejected`、`invalid-response`、`invalid-image`、`signed-out` 或 `storage`。头像和背景图按内容必须是 png、jpg、gif 或 webp，且不超过 5 MB。
 
+浏览器登录超过本地时限时，`signIn` 返回 `{ phase: 'failed', code: 'network', timedOut: true }`，不再提供授权链接。只有超过该时限才会设置 `timedOut`，普通请求失败不会设置。再次调用 `startSignIn()` 即可获取新链接。调用 `cancelSignIn()` 主动取消进行中的登录会回到 `idle`，不报告错误。
+
 `checkUpdate` 和 `readAnnouncement` 从 `/api/license/client-config` 读取运营方向已登录客户端发布的内容：本平台的更新版本，以及公告的 `title`、`content` 和取值为 `info`、`success`、`warning` 或 `error` 的 `level`。对应部分未启用或为空时返回 null，没有会话时以 `signed-out` 失败。客户端不认识的级别按 `info` 读取。
 
 | 字段 | 默认值 | 含义 |
@@ -34,6 +36,7 @@ kind: "package-reference"
 | `allowHttp` | `false` | 允许对任意主机使用 HTTP（无 TLS 的部署） |
 | `requestTimeoutMs` | `15,000` | 登录、资料和会话请求的超时 |
 | `uploadTimeoutMs` | `300,000` | 注册上传的超时 |
+| `signInTimeoutMs` | `600,000` | 浏览器登录的本地时限，包括等待回调和换取令牌 |
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

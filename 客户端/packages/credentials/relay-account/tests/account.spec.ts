@@ -132,6 +132,26 @@ describe('relay account', () => {
     expect(await ctx.relayAccount.getToken()).toBeUndefined()
   })
 
+  it('reports the browser deadline separately from cancellation and lets the user start a fresh attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const first = await ctx.relayAccount.startSignIn()
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect((await ctx.relayAccount.getState()).signIn).toEqual({ phase: 'failed', code: 'network', timedOut: true })
+      expect(await ctx.relayAccount.getToken()).toBeUndefined()
+
+      const retry = await ctx.relayAccount.startSignIn()
+      expect(retry.signIn.phase).toBe('waiting-browser')
+      expect(retry.signIn.authorizeUrl).not.toBe(first.signIn.authorizeUrl)
+      expect(retry.signIn.timedOut).toBeUndefined()
+      ctx.relayAccount.cancelSignIn()
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect((await ctx.relayAccount.getState()).signIn).toEqual({ phase: 'idle' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('closes a cancelled listener and leaves the desktop signed out', async () => {
     const { callback } = await browserAttempt()
     ctx.relayAccount.cancelSignIn()
@@ -139,8 +159,11 @@ describe('relay account', () => {
     expect(await ctx.relayAccount.getState()).toMatchObject({ status: 'signed-out', signIn: { phase: 'idle' } })
   })
 
-  it('claims one callback and honors cancellation while the credential write is queued', async () => {
-    const { callback } = await browserAttempt()
+  it.each(['cancel', 'timeout'])('claims one callback and honors %s while the credential write is queued', async (action) => {
+    const armed = vi.spyOn(globalThis, 'setTimeout')
+    const { callback, expire } = await browserAttempt().then(attempt => ({
+      ...attempt, expire: armed.mock.calls.find(([, delay]) => delay === 600_000)?.[0],
+    })).finally(() => { armed.mockRestore() })
     const writeQueued = Promise.withResolvers<void>()
     const allowWrite = Promise.withResolvers<void>()
     const write = ctx.credentials.modifyRecord.bind(ctx.credentials)
@@ -155,12 +178,17 @@ describe('relay account', () => {
       const duplicate = await fetch(callback, { redirect: 'manual' })
       expect(duplicate.status).toBe(400)
       expect(duplicate.headers.get('location')).toBeNull()
-      ctx.relayAccount.cancelSignIn()
+      if (action === 'cancel') ctx.relayAccount.cancelSignIn()
+      else {
+        if (typeof expire !== 'function') throw new Error('missing sign-in deadline')
+        expire()
+      }
     } finally { allowWrite.resolve() }
     const response = await browser
     expect(response.headers.get('location')).toBeNull()
     expect(response.status).toBeGreaterThanOrEqual(400)
-    await vi.waitFor(async () => { expect((await ctx.relayAccount.getState()).signIn.phase).toBe('idle') })
+    expect((await ctx.relayAccount.getState()).signIn).toEqual(action === 'cancel'
+      ? { phase: 'idle' } : { phase: 'failed', code: 'network', timedOut: true })
     expect(await ctx.relayAccount.getToken()).toBeUndefined()
   })
 

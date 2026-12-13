@@ -13,7 +13,10 @@
   --ds-font-family-code: var(--dsh-font-family-code-default);
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ds-transition-duration: 0.2s;
-  --ds-transition-duration-fast: 0.1s;
+  --ds-transition-duration-fast: 0.12s;
+  --dsw-motion-overlay: 160ms;
+  --dsw-motion-focus: 180ms;
+  --dsw-motion-sidebar: 200ms;
   --ds-transition-duration-slow: 0.3s;
   --dsw-radius-xs: 4px;
   --dsw-radius-sm: 8px;
@@ -21,6 +24,16 @@
   --dsw-radius-lg: 16px;
   --dsw-radius-xl: 20px;
   --dsw-radius-panel: 28px;
+  --dsw-tool-card-header-height: 38px;
+  --dsw-tool-card-header-pad: 6px;
+  --dsw-tool-card-inset: 16px;
+  --dsw-tool-card-body-pad: 12px;
+  --dsw-preview-light-bg: #fafbff;
+  --dsw-preview-light-sidebar: #e1e6fc;
+  --dsw-preview-light-label: #4d59d9;
+  --dsw-preview-dark-bg: #101117;
+  --dsw-preview-dark-sidebar: #292e4c;
+  --dsw-preview-dark-label: #98a3ff;
 }
 
 /* User font lists (--dsh-font-family-text/-code, written on body by the theme

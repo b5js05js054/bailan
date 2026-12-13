@@ -25,6 +25,8 @@ Set `apiOrigin` to the backend HTTPS origin. An empty origin leaves the account 
 
 `RelayAccount` exposes `getState`, `getToken`, `startSignIn` (browser PKCE authorization through a one-shot loopback callback), `cancelSignIn`, `login`, `register` (optional avatar image), `refresh`, `logout`, and the background-image operations `setBackground`, `readBackground`, and `clearBackground`. State changes emit `relay-account/changed`. The returned `RelayAccountView` carries the profile and expiry but never the token. Failures throw `RelayAccountError` with a code the UI localizes: `not-configured`, `network`, `unauthorized`, `rejected`, `invalid-response`, `invalid-image`, `signed-out`, or `storage`. Avatars and backgrounds must be png, jpg, gif, or webp by content, up to 5 MB.
 
+If the local browser sign-in deadline expires, `signIn` reports `{ phase: 'failed', code: 'network', timedOut: true }` without an authorization URL. Only this deadline sets `timedOut`; a request failure does not. Call `startSignIn()` again for a new link. Cancelling an active attempt with `cancelSignIn()` returns it to `idle` without an error.
+
 `checkUpdate` and `readAnnouncement` read what the operator publishes to signed-in clients from `/api/license/client-config`: the release for this platform, and the announcement with its `title`, `content`, and a `level` of `info`, `success`, `warning`, or `error`. Each returns null when its part is disabled or empty and fails with `signed-out` when no session exists. A level this client does not know reads as `info`.
 
 | Field | Default | Meaning |
@@ -34,6 +36,7 @@ Set `apiOrigin` to the backend HTTPS origin. An empty origin leaves the account 
 | `allowHttp` | `false` | Allow HTTP to any host (deployments without TLS) |
 | `requestTimeoutMs` | `15,000` | Deadline of login, profile, and session requests |
 | `uploadTimeoutMs` | `300,000` | Deadline of the registration upload |
+| `signInTimeoutMs` | `600,000` | Local deadline for browser sign-in, including the callback and token exchange |
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

@@ -38,6 +38,7 @@ describe('FilesBody', () => {
   it('says so when the session has no workspace directory, and asks for nothing', () => {
     const { view, script } = mountBody(null)
     expect(view.container.querySelector('[data-files-state="no-workspace"]')?.textContent).toBe(zh.noWorkspace)
+    expect(view.getByRole('status').textContent).toBe(zh.noWorkspace)
     expect(script.list).not.toHaveBeenCalled()
   })
 
@@ -47,6 +48,7 @@ describe('FilesBody', () => {
     await act(() => script.watches.ready(ROOT))
     expect(script.list).toHaveBeenCalledWith(SESSION, ROOT, expect.any(AbortSignal))
     expect(view.container.querySelector('[data-files-row="loading"]')).not.toBeNull()
+    expect(view.getByRole('status').textContent).toBe(zh.loading)
     await act(() => script.settle({ ok: true, value: ROOT_LEVEL }))
     expect(view.container.querySelector('[data-files-state="tree"]')?.getAttribute('data-files-root')).toBe(ROOT)
     const path = view.container.querySelector('[data-files-path]')
@@ -167,6 +169,7 @@ describe('FilesBody', () => {
     await act(() => script.watches.ready(`${ROOT}/d`))
     await act(() => script.settle({ ok: true, value: { entries: [], truncated: false } }))
     expect(view.container.querySelector('[data-files-row="empty"]')?.textContent).toBe(zh.empty)
+    expect(view.getByRole('status').textContent).toBe(zh.empty)
   })
 
   it('shows a failed level under its directory with the failure code', async () => {
@@ -179,6 +182,7 @@ describe('FilesBody', () => {
     const failed = view.container.querySelector('[data-files-row="failed"]')
     expect(failed?.getAttribute('data-files-code')).toBe('workspace-file/not-found')
     expect(failed?.textContent).toBe(zh['error.notFound'])
+    expect(view.getByRole('alert').textContent).toBe(zh['error.notFound'])
   })
 
   it('shows a refresh failure beside the existing directory rows and clears it on retry', async () => {
@@ -191,12 +195,27 @@ describe('FilesBody', () => {
     await act(() => script.settle({
       ok: false, error: new RemoteError('workspace-file/not-found', 'gone', { path: ROOT }),
     }))
-    expect(view.container.querySelector('[data-files-row="failed"]')?.textContent).toBe(zh['error.notFound'])
+    expect(view.getByRole('alert').textContent).toContain(zh['error.notFound'])
+    expect(view.getByRole('alert').textContent).toContain(zh.stale)
+    expect(view.container.querySelector('[data-files-row="failed"]')?.getAttribute('data-files-code')).toBe('workspace-file/not-found')
     expect(names(view.container)).toEqual(rows)
     act(() => { fireEvent.click(reload) })
     await act(() => script.settle({ ok: true, value: ROOT_LEVEL }))
     expect(view.container.querySelector('[data-files-row="failed"]')).toBeNull()
     expect(names(view.container)).toEqual(rows)
+  })
+
+  it('does not report a previously empty directory as current after a failed refresh', async () => {
+    const { view, script } = mountBody()
+    await act(() => script.watches.ready(ROOT))
+    await act(() => script.settle({ ok: true, value: { entries: [], truncated: false } }))
+    expect(view.getByRole('status').textContent).toBe(zh.empty)
+    fireEvent.click(view.getByRole('button', { name: zh.reload }))
+    await act(() => script.settle({
+      ok: false, error: new RemoteError('workspace-file/not-found', 'gone', { path: ROOT }),
+    }))
+    expect(view.queryByText(zh.empty)).toBeNull()
+    expect(view.getByRole('alert').textContent).toContain(zh['error.notFound'])
   })
 
   it.each(['button', 'shortcut'])('%s refreshes expanded nodes without clearing cached rows or the scroll position', async (source) => {

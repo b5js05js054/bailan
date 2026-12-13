@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
 import type { KeyboardEventHandler, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
@@ -26,13 +26,13 @@ type ModalProps = ModalBaseProps & (
 )
 
 /**
- * Render a centered, body-portaled modal over a blurred page mask.
+ * Render a centered, body-portaled modal over the theme mask.
  * @param props.open - whether the dialog is showing.
  * @param props.onClose - application close command, Escape, or mask click; while a menu is open inside the
  * dialog, Escape belongs to that menu first.
  * @param props.title - dialog heading (aria-label in every mode).
  * @param props.closeLabel - localized accessible close-button label.
- * @param props.description - optional supporting sentence under the title.
+ * @param props.description - optional supporting sentence, also read as the standard dialog’s description.
  * @param props.children - dialog body; mark its initial-focus control with
  * data-modal-autofocus instead of React autoFocus to preserve return focus.
  * @param props.footer - action row (Cancel / Create).
@@ -50,6 +50,8 @@ export function Modal({
   onKeyDownCapture, headless = false, backdropBlur = true, shortcutModal,
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
+  const descriptionId = useId()
+  const hasDescription = !headless && description !== undefined && description !== ''
   useModalLayer(dialog, open, onClose)
 
   if (!open) return null
@@ -65,6 +67,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={hasDescription ? descriptionId : undefined}
       >
         {headless
           ? children
@@ -77,8 +80,8 @@ export function Modal({
                     <IconCloseOutlineRegular size={14} />
                   </button>
                 </div>
-                {description !== undefined && description !== '' && (
-                  <p className={css.description}>{description}</p>
+                {hasDescription && (
+                  <p id={descriptionId} className={css.description}>{description}</p>
                 )}
                 {children !== undefined && <div className={css.body}>{children}</div>}
               </div>

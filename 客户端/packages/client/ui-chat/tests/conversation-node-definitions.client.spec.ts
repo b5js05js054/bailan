@@ -2924,7 +2924,7 @@ it('retains a sign-out cancellation notice when reopening a partial turn', () =>
     at(7, 'turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'deepseek-account/signed-out' } } }),
   ], true)
   expect(node(snapshot(value), 'turn-error')?.data).toMatchObject({
-    code: 'ACCOUNT_SIGNED_OUT', message: 'Stopped because you signed out of BaiLan.',
+    code: 'ACCOUNT_SIGNED_OUT', message: 'Stopped because you signed out of DevinHub.',
   })
 })
 
@@ -2933,7 +2933,7 @@ it('reports a turn closed after its process exited as a stopped turn', () => {
     at(7, 'turn/end', { turn: 1, reason: { kind: 'interrupted' } }),
   ], true)
   expect(node(snapshot(value), 'turn-error')?.data).toMatchObject({
-    code: 'INTERRUPTED', message: 'The BaiLan process exited before this turn finished.',
+    code: 'INTERRUPTED', message: 'The DevinHub process exited before this turn finished.',
   })
 })
 

@@ -1,4 +1,4 @@
-- menu "模型与推理等级":
+- menu "推理等级":
   - menuitemradio "Default" [checked]
   - menuitemradio "Off"
   - menuitemradio "High"

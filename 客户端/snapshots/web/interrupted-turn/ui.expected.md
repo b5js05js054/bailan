@@ -11,7 +11,7 @@
 - button "Stopped" [disabled] [expanded]
 - button "Read files"
 - paragraph: DONE
-- status: Task stoppedThe BaiLan process exited before this turn finished (for example, it was killed, crashed, or timed out while shutting down), so the turn was closed when BaiLan restarted. Unfinished tool calls have unknown outcomes.
+- status: Task stoppedThe DevinHub process exited before this turn finished (for example, it was killed, crashed, or timed out while shutting down), so the turn was closed when DevinHub restarted. Unfinished tool calls have unknown outcomes.
 - button "Copy"
 - button "Good response"
 - button "Bad response"

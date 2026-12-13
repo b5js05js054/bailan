@@ -84,7 +84,6 @@ it.skipIf(webSnapshotMode() === 'record')('shows the enabled Infinite Gen 2 pres
   const modelPicker = page.getByRole('button', { name: /^选择模型/ })
   async function selectModel(name: string) {
     await modelPicker.click()
-    await page.getByRole('menuitem', { name: /^模型/ }).click()
     await page.getByRole('menu', { name: '模型', exact: true }).getByRole('menuitemradio', { name, exact: true }).click()
     await expect.poll(() => modelPicker.getAttribute('aria-label')).toContain(name)
   }

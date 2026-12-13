@@ -1,6 +1,6 @@
 - banner:
   - button "Open right sidebar"
-- text: BaiLan Preview
+- text: What would you like to accomplish?
 - button "Choose workspace": workspace
 - button "Standard mode"
 - textbox "Describe what you want to build, / commands, @ files or sessions":

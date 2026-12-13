@@ -623,7 +623,7 @@ describe('Modal', () => {
       <Modal open onClose={onClose} title="Create new workspace" closeLabel="Configure later" description="Name it." contentClassName="scrolling-content" footer={<button type="button">Create</button>}>
         <input aria-label="name" />
       </Modal>)
-    const dialog = screen.getByRole('dialog', { name: 'Create new workspace' })
+    const dialog = screen.getByRole('dialog', { name: 'Create new workspace', description: 'Name it.' })
     expect(dialog).toBeDefined()
     // The full-page layer escapes caller stacking contexts but remains in
     // this document/current WebUI window.
@@ -648,6 +648,7 @@ describe('Modal', () => {
       </Modal>,
     )
     expect(screen.getByRole('dialog', { name: 'Custom surface' })).toBeDefined()
+    expect(screen.getByRole('dialog').hasAttribute('aria-describedby')).toBe(false)
     expect((screen.getByRole('dialog').previousElementSibling as HTMLElement).style.backdropFilter).toBe('none')
     expect(screen.getByText('Custom body')).toBeDefined()
     expect(screen.queryByRole('button')).toBeNull()
@@ -687,7 +688,7 @@ describe('ConnectionIndicator', () => {
     expect(screen.getByRole('status', { name: 'Connected' })).toBeTruthy()
   })
 
-  it('fades out for the exit duration before unmounting', () => {
+  it('stops reconnect actions during exit and cancels stale removal when a new attempt starts', () => {
     vi.useFakeTimers()
     try {
       const labels = {
@@ -701,8 +702,19 @@ describe('ConnectionIndicator', () => {
       const { container, rerender } = render(
         <ConnectionIndicator state="disconnected" {...labels} />,
       )
+      const button = screen.getByRole('button', { name: labels.reconnectActionLabel })
       rerender(<ConnectionIndicator state={undefined} {...labels} />)
-      expect(screen.getByRole('button', { name: 'Disconnected, reconnect now' })).toBeTruthy()
+      expect(screen.queryByRole('button')).toBeNull()
+      expect(button).toHaveProperty('disabled', true)
+      fireEvent.click(button)
+      expect(labels.onReconnect).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(75) })
+      rerender(<ConnectionIndicator state="connecting" {...labels} />)
+      act(() => { vi.advanceTimersByTime(150) })
+      fireEvent.click(screen.getByRole('button', { name: labels.restartActionLabel }))
+      expect(labels.onReconnect).toHaveBeenCalledTimes(1)
+      rerender(<ConnectionIndicator state={undefined} {...labels} />)
+      expect(container.firstChild).not.toBeNull()
       act(() => { vi.advanceTimersByTime(150) })
       expect(container.firstChild).toBeNull()
     } finally {

@@ -13,7 +13,7 @@
 
 .inheritedHistoryLine {
   flex: 1 1 20px;
-  border-top: 1px solid var(--dsw-alias-border-l2);
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .userRow {
@@ -41,7 +41,7 @@
      keeps narrow windows sane. */
   max-width: 100%;
   background: var(--dsw-specific-bubble);
-  border-radius: var(--dsw-radius-xl);
+  border-radius: var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-sm) var(--dsw-radius-xl);
   /* 42px single-line bubble at the default size: 22 line + 10 vertical
      padding each side; the Settings font-size preference moves size and line
      height together through the body-published axis. */

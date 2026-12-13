@@ -12,7 +12,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 18px 8px 22px;
+  box-sizing: border-box;
+  min-height: var(--dsw-tool-card-header-height);
+  padding: var(--dsw-tool-card-header-pad) var(--dsw-tool-card-inset);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsl-code-block-background, var(--dsw-alias-markdown-code-block));
   border-top-left-radius: inherit;
   border-top-right-radius: inherit;
@@ -77,7 +80,7 @@
 }
 
 .body {
-  padding: 6px 22px 20px;
+  padding: var(--dsw-tool-card-body-pad) var(--dsw-tool-card-inset);
   font: var(--dsw-font-markdown-code-block);
   overflow-x: auto;
 }

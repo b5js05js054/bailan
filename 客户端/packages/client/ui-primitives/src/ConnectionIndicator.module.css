@@ -1,13 +1,15 @@
 .indicator {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 48px);
   display: inline-grid;
-  grid-template-columns: 14px max-content;
+  grid-template-columns: 14px minmax(0, 1fr);
   align-items: center;
   column-gap: 4px;
   height: 28px;
   padding: 0 8px;
   box-sizing: border-box;
-  border: 1px solid transparent;
+  border: 0.5px solid transparent;
   border-radius: var(--dsw-radius-sm);
   font-family: inherit;
   font-size: 12px;
@@ -15,14 +17,15 @@
   line-height: 18px;
   white-space: nowrap;
   transition:
-    background-color 160ms ease-out,
-    color 160ms ease-out,
-    border-color 160ms ease-out,
+    background-color var(--ds-transition-duration-fast) ease-out,
+    color var(--dsw-motion-overlay) ease-out,
+    border-color var(--dsw-motion-overlay) ease-out,
     opacity 150ms ease-out;
   animation: indicator-enter 150ms ease-out;
 }
 
 .leaving {
+  pointer-events: none;
   opacity: 0;
 }
 
@@ -78,7 +81,10 @@
 }
 
 .label {
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
+  text-overflow: ellipsis;
 }
 
 .dots {

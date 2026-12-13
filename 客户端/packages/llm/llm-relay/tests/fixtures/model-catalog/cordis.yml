@@ -6,5 +6,5 @@
   name: '@deepseek-ai/dsh-llm-relay'
   config:
     relayURL: 'RELAY_URL'
-    displayName: BaiLan
+    displayName: DevinHub
     modelsPollMs: 0

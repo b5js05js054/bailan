@@ -1,50 +1,30 @@
 /**
- * ModelSelect: the composer's named model seat (`conversation.input.model`).
- * Two-level selection per figma 496:26454's MenuDropdown: the root menu is
- * the Model / Effort row pair (label + current value + a right chevron),
- * each drilling into its own list — the provider-grouped model list over
- * the shared directory, and the effort levels. The trigger (313:14108's
- * ToggleButton) shows both: model name + effort in the caption tone.
- * Model catalogs above four entries show search, which retains focus while
- * ↑/↓ cycle the highlighted result; Enter and Tab accept it. Smaller model
- * catalogs, root panes, and effort panes move focus between rows. Escape and Shift+Tab leave a drilled pane first and otherwise close
- * back to the trigger. A drilled pane focuses the current effort or model
- * search field. Provider headings paint their background only while pinned
- * by scrolling. Clearing a query restores the full list and search focus.
- * Selecting restores trigger focus without a ring until the trigger loses focus
- * or the menu reopens. Model names match a case-insensitive ordered subsequence
- * within each provider group, ranked by
- * prefix, alignment score, then catalog order. Returning to the root pane
- * hands focus back to the cell that opened it. Data and submission ride the
- * same per-session ModelDirectory as the /model popup; exact-model reasoning
- * metadata and the selected effort come from the Host rather than a
- * client-owned vocabulary. A rejected selection announces through the shared
- * transient Toast anchored to the composer card; the in-menu strip with
- * Retry remains the catalog-load surface. While the directory's pending
- * selection is unsettled, the trigger shows a spinner in place of its
- * chevron, and each row whose value that selection carries shows one in place
- * of its check mark.
+ * Direct model list and independent effort picker over the shared ModelDirectory.
+ * Catalog names, billing badges and adapter-owned efforts remain separate.
+ * Once focused, search stays available until the picker closes. Lists
+ * without search move row focus. Escape and Shift+Tab return to the opener.
+ * Selection failures use the composer Toast; catalog failures retain retry.
  */
 import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type KeyboardEvent, type FocusEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-remotes/client'
 import {
-  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
+  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseFillRegular,
   IconDataOutlineRegular, IconWarningOutlineRegular, Input, rankByName, StateDot, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
 import type { ModelSelectionDraft } from './directory.ts'
 import css from './ModelSelect.module.css'
 import { orderModelProviders } from './provider-order.ts'
 
-/** Which pane the dropdown shows: the two-row root or one drilled-in list. */
-type Pane = 'root' | 'model' | 'effort'
+/** Which independent picker is open. */
+type Pane = 'model' | 'effort'
 
 /** One dynamic effort row; undefined means preserve the provider default. */
 interface EffortChoice {
@@ -60,31 +40,25 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * Render the composer model seat.
  * @param props - owner share (locked) + injected face (shared directory
  * store/verbs) + the standard locale seat.
- * @returns the trigger and, while open, the two-level menu.
+ * @returns the trigger and, while open, the active picker.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, t, renderSlot }:
-  ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
+  { locked, available, useDirectory, load, select, t, renderSlot }:
+  InjectFace<ModelSelectInjected> & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label'>, 'SessionProvider'>,
 ) {
-  const state = useSyncExternalStore(
-    fn => directory.subscribe(fn),
-    () => directory.getSnapshot(),
-  )
-  const [open, setOpen] = useState(false)
-  const [pane, setPane] = useState<Pane>('root')
-  const [query, setQuery] = useState('')
+  const state = useDirectory(value => value)
+  const [pane, setPane] = useState<Pane | null>(null)
+  // null leaves search up to catalog size; an empty string keeps the focused field mounted.
+  const [searchQuery, setSearchQuery] = useState<string | null>(null)
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null)
   const [selectionFocus, setSelectionFocus] = useState(false)
-  // The in-menu error strip serves catalog loads (its Retry re-runs the
-  // load); a rejected SELECTION announces through the transient toast
-  // instead, so the strip renders only while the latest failure-capable
-  // action was a load.
-  const lastActionRef = useRef<'load' | 'select'>('load')
   const [toast, setToast] = useState<{ seq: number; text: string } | null>(null)
   const toastSeq = useRef(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const effortRef = useRef<HTMLButtonElement | null>(null)
+  const openerRef = useRef<HTMLButtonElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const groupsRef = useRef<HTMLDivElement | null>(null)
@@ -112,10 +86,12 @@ export function ModelSelect(
           : { reasoningEffort: model.reasoning.defaultEffort },
       } satisfies ModelSelectionDraft,
     }))), [groups])
-  const showSearch = choices.length > 4
+  const showSearch = choices.length > 4 || searchQuery !== null
+  const query = searchQuery ?? ''
+  const searchTerm = query.trim()
   const filteredGroups = useMemo(() => groups.map(group => ({
-    ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
-  })).filter(group => group.models.length > 0), [groups, query, showSearch])
+    ...group, models: rankByName(group.models, searchTerm),
+  })).filter(group => group.models.length > 0), [groups, searchTerm])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
     provider: group.id, model: model.id,
   }))), [filteredGroups])
@@ -127,6 +103,7 @@ export function ModelSelect(
     : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
   const currentChoice = choices[selectedIndex]
   const reasoning = currentChoice?.model.reasoning
+  const open = pane === 'model' || (pane === 'effort' && reasoning !== undefined)
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
   const effortLabel = currentChoice === undefined
     ? undefined
@@ -150,10 +127,7 @@ export function ModelSelect(
   const { pending } = state
   const busy = pending !== null
 
-  const reload = (): void => {
-    lastActionRef.current = 'load'
-    load()
-  }
+  const reload = (): void => { load(true) }
 
   useEffect(() => {
     if (!open) return
@@ -161,46 +135,47 @@ export function ModelSelect(
       // The portaled card is outside the trigger subtree; check both.
       if (rootRef.current?.contains(event.target as Node) === true) return
       if (menuRef.current?.contains(event.target as Node) === true) return
-      setOpen(false)
+      setPane(null)
     }
     document.addEventListener('mousedown', closeOutside)
     return () => { document.removeEventListener('mousedown', closeOutside) }
   }, [open])
 
-  useLayoutEffect(() => {
-    if (!showSearch) {
-      setQuery('')
-      setHighlightedIndex(null)
+  const effortWasOpen = useRef(false)
+  useEffect(() => {
+    if (effortWasOpen.current && reasoning === undefined) {
+      openerRef.current = triggerRef.current
+      triggerRef.current?.focus()
     }
-  }, [showSearch])
+    effortWasOpen.current = pane === 'effort'
+  }, [pane, reasoning])
 
   // Pane switches unmount the focused row; restore focus inside the menu so
   // keyboard navigation remains available.
-  const paneFocus = useRef<'drill' | 'model' | 'effort' | null>(null)
+  const focusList = useRef(false)
   const previousShowSearch = useRef(showSearch)
+  const hasModelRows = visibleModels.length > 0
+  const previousHasModelRows = useRef(hasModelRows)
   useEffect(() => {
     const changedSearchMode = previousShowSearch.current !== showSearch
     previousShowSearch.current = showSearch
-    const intent = paneFocus.current ?? (changedSearchMode && pane === 'model' ? 'drill' : null)
-    paneFocus.current = null
-    if (!open || intent === null) return
-    if (intent === 'drill') {
-      if (pane === 'model' && showSearch) {
-        searchRef.current?.focus()
-        return
-      }
-      // The checked row is the value in use; a pane without one opens on its
-      // first row.
-      const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
-      const target = checked ?? itemRefs.current.find(item => item !== null && !item.disabled)
-      // Rows a selection in flight disabled cannot take the keyboard; the
-      // trigger does, so the card's keys still reach the menu.
-      ;(target ?? triggerRef.current)?.focus()
+    const firstRowsArrived = !previousHasModelRows.current && hasModelRows
+    previousHasModelRows.current = hasModelRows
+    const shouldFocus = focusList.current || (pane === 'model' && (changedSearchMode || firstRowsArrived))
+    focusList.current = false
+    if (!open || !shouldFocus) return
+    if (pane === 'model' && showSearch) {
+      searchRef.current?.focus()
       return
     }
-    const cell = itemRefs.current[intent === 'effort' ? 1 : 0]
-    ;(cell !== null && cell !== undefined && !cell.disabled ? cell : triggerRef.current)?.focus()
-  }, [open, pane, showSearch])
+    // The checked row is the value in use; a pane without one opens on its
+    // first row.
+    const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
+    const target = checked ?? itemRefs.current.find(item => item !== null && !item.disabled)
+    // Rows a selection in flight disabled cannot take the keyboard; the
+    // trigger does, so the card's keys still reach the menu.
+    ;(target ?? openerRef.current)?.focus()
+  }, [open, pane, showSearch, hasModelRows])
 
   useEffect(() => {
     const viewport = groupsRef.current
@@ -220,7 +195,7 @@ export function ModelSelect(
     if (!available || !open) { setMenuPos(null); return }
     const place = (): void => {
       /* v8 ignore next 2 -- the trigger ref is attached whenever the menu is open. */
-      const rect = triggerRef.current?.getBoundingClientRect()
+      const rect = openerRef.current?.getBoundingClientRect()
       if (rect === undefined) return
       const MARGIN = 12
       const lw = menuRef.current?.offsetWidth ?? 0
@@ -246,46 +221,34 @@ export function ModelSelect(
     }
   }, [available, open, pane, state, query])
 
+  // Re-advertising effort later must not reopen its dismissed menu.
+  if (pane === 'effort' && !open) setPane(null)
   if (!available) return null
 
-  const show = (): void => {
+  const show = (next: Pane = 'model'): void => {
     setSelectionFocus(false)
-    triggerRef.current?.focus()
-    setQuery('')
+    openerRef.current = next === 'model' ? triggerRef.current : effortRef.current
+    openerRef.current?.focus()
+    setSearchQuery(null)
     setHighlightedIndex(null)
-    if (currentChoice === undefined) paneFocus.current = 'drill'
-    setPane(currentChoice === undefined ? 'model' : 'root')
-    setOpen(true)
-    reload()
+    focusList.current = true
+    setPane(next)
+    load()
   }
 
   const changeQuery = (next: string): void => {
-    setQuery(next)
+    setSearchQuery(next)
     setHighlightedIndex(0)
   }
 
   const close = (restoreFocus = false): void => {
-    setOpen(false)
-    setPane('root')
-    if (restoreFocus) queueMicrotask(() => { triggerRef.current?.focus() })
+    setPane(null)
+    if (restoreFocus) queueMicrotask(() => { openerRef.current?.focus() })
   }
 
   const closeAfterSelection = (): void => {
     setSelectionFocus(true)
     close(true)
-  }
-
-  const drill = (next: Pane): void => {
-    setQuery('')
-    setHighlightedIndex(null)
-    paneFocus.current = 'drill'
-    setPane(next)
-  }
-
-  /** Leave a drilled pane for the root one, handing the keyboard back to its cell. */
-  const back = (from: Exclude<Pane, 'root'>): void => {
-    paneFocus.current = from
-    setPane('root')
   }
 
   const moveFocus = (offset: number): void => {
@@ -305,9 +268,7 @@ export function ModelSelect(
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape' && open) {
       event.preventDefault()
-      // Escape backs out of a drilled pane first, then closes.
-      if (pane !== 'root' && currentChoice !== undefined) back(pane)
-      else close(true)
+      close(true)
       return
     }
     if (!open) return
@@ -328,14 +289,13 @@ export function ModelSelect(
       if (!busy && highlighted !== undefined) choose(highlighted)
       return
     }
-    // Tab settles like Enter and Shift+Tab leaves like Escape, so the menu's
+    // Tab settles like Enter and Shift+Tab closes like Escape, so the menu's
     // keys mean what they mean in the composer. Both are consumed: the card
     // keeps the browser's focus traversal out while it is open.
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
-        if (pane !== 'root' && currentChoice !== undefined) back(pane)
-        else close(true)
+        close(true)
         return
       }
       // Settling activates the row the keyboard is on; with focus still on the
@@ -349,7 +309,7 @@ export function ModelSelect(
         focused.click()
         return
       }
-      if (focused !== triggerRef.current) return
+      if (focused !== openerRef.current) return
       event.preventDefault()
       if (pane === 'model' && showSearch) {
         setHighlightedIndex(null)
@@ -391,10 +351,9 @@ export function ModelSelect(
   }
 
   const submit = (selection: ModelSelectionDraft): void => {
-    lastActionRef.current = 'select'
     // Disabled option rows cannot retain focus while a selection is pending.
     setSelectionFocus(true)
-    triggerRef.current?.focus()
+    openerRef.current?.focus()
     void select(selection).then(settleSelection)
   }
 
@@ -403,7 +362,8 @@ export function ModelSelect(
       closeAfterSelection()
       return
     }
-    submit(selection)
+    const choice = choices.find(candidate => candidate.selection.provider === selection.provider && candidate.selection.model === selection.model)
+    if (choice !== undefined) submit(choice.selection)
   }
 
   const chooseEffort = (effort: string | undefined): void => {
@@ -425,20 +385,18 @@ export function ModelSelect(
     ? t('trigger.loading')
     : currentChoice?.model.name
       ?? t('trigger.fallback')
-  const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
+  const triggerLabel = modelLabel
   const triggerAria = waiting
     ? t('trigger.loading')
     : currentChoice === undefined
       ? t('trigger.selectAria')
-      : effortLabel === undefined
-        ? t('trigger.aria', { model: modelLabel })
-        : t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel })
+      : t('trigger.aria', { model: modelLabel })
   const renderModelLabel = (
     provider: ModelLabelOwner['provider'], model: ModelLabelOwner['model'],
     placement: ModelLabelOwner['placement'], selected: boolean,
   ) => (
     <span data-provider-id={provider.id} data-model-id={model.id} className={css.modelLabel}>
-      <span>{renderSlot('conversation.input.model.label', {
+      <span className={css.labelText}>{renderSlot('conversation.input.model.label', {
         provider, model, placement, selected,
       }, { fallback: model.name })}</span>
       {model.badge === undefined ? null : <Tag tone="quiet">{model.badge}</Tag>}
@@ -468,15 +426,15 @@ export function ModelSelect(
         className={css.trigger}
         aria-label={triggerAria}
         aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-menu` : undefined}
+        aria-expanded={open && pane === 'model'}
+        aria-controls={open && pane === 'model' ? `${id}-menu` : undefined}
         title={triggerLabel}
         aria-busy={busy}
-        data-selection-focus={selectionFocus ? '' : undefined}
+        data-selection-focus={selectionFocus && openerRef.current === triggerRef.current ? '' : undefined}
         onBlur={() => { setSelectionFocus(false) }}
         disabled={locked}
         onClick={() => {
-          if (open) {
+          if (open && pane === 'model') {
             close(true)
           } else {
             show()
@@ -487,11 +445,33 @@ export function ModelSelect(
         <span className={css.triggerLabel}>
           {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
         </span>
-        {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
         {busy
           ? <StateDot state="ongoing" />
-          : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}
+          : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && pane === 'model' && css.chevronOpen)} />}
       </button>
+      {reasoning !== undefined && (
+        <button
+          ref={effortRef}
+          type="button"
+          className={clsx(css.trigger, css.effortTrigger)}
+          aria-label={t('effort.aria', { effort: effortLabel ?? t('effort.providerDefault') })}
+          aria-haspopup="menu"
+          aria-expanded={open && pane === 'effort'}
+          aria-controls={open && pane === 'effort' ? `${id}-menu` : undefined}
+          title={t('menu.effort')}
+          aria-busy={busy}
+          data-selection-focus={selectionFocus && openerRef.current === effortRef.current ? '' : undefined}
+          onBlur={() => { setSelectionFocus(false) }}
+          disabled={locked}
+          onClick={() => {
+            if (open && pane === 'effort') close(true)
+            else show('effort')
+          }}
+        >
+          <span className={css.effortCaption}>{effortLabel}</span>
+          <IconChevronDownOutlineRegular className={clsx(css.chevron, open && pane === 'effort' && css.chevronOpen)} />
+        </button>
+      )}
 
       {/* Portaled to body (Menu primitive's portal mode) so the sidebar and
           column overflow clips cannot crop the card; synthetic events still
@@ -503,28 +483,9 @@ export function ModelSelect(
           className={css.menu}
           style={menuPos ?? MEASURE_STYLE}
           role={pane === 'model' ? 'group' : 'menu'}
-          aria-label={t('menu.aria')}
+          aria-label={t(pane === 'model' ? 'menu.aria' : 'menu.effort')}
           aria-busy={state.status === 'loading' || busy}
         >
-          {pane === 'root' && (
-            <>
-              <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill('model') }}>
-                <span className={css.cellLabel}>{t('menu.model')}</span>
-                <span className={css.cellValue}>
-                  {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'menu', true)}
-                </span>
-                <IconChevronRightOutlineRegular className={css.cellChevron} />
-              </button>
-              {reasoning !== undefined && (
-                <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill('effort') }}>
-                  <span className={css.cellLabel}>{t('menu.effort')}</span>
-                  <span className={css.cellValue}>{effortLabel}</span>
-                  <IconChevronRightOutlineRegular className={css.cellChevron} />
-                </button>
-              )}
-            </>
-          )}
-
           {pane === 'model' && (
             <>
               {showSearch && <div className={css.searchRow}>
@@ -539,6 +500,7 @@ export function ModelSelect(
                   placeholder={t('search.placeholder')}
                   value={query}
                   readOnly={busy}
+                  onFocus={() => { setSearchQuery(current => current ?? '') }}
                   onChange={(event) => { changeQuery(event.target.value) }}
                 />
                 {query !== '' && (
@@ -556,12 +518,12 @@ export function ModelSelect(
                   </button>
                 )}
               </div>}
-              {state.status === 'loading' && (
+              {state.status === 'loading' && choices.length === 0 && (
                 <div className={css.status}>{t('status.loading')}</div>
               )}
-              {state.error !== null && lastActionRef.current === 'load' && (
+              {state.catalogError !== null && (
                 <div className={css.error}>
-                  <span>{t('error.action', { message: state.error })}</span>
+                  <span>{t('error.action', { message: state.catalogError })}</span>
                   <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
                 </div>
               )}
@@ -630,9 +592,9 @@ export function ModelSelect(
 
           {pane === 'effort' && (
             <>
-              {state.error !== null && lastActionRef.current === 'load' && (
+              {state.catalogError !== null && (
                 <div className={css.error}>
-                  <span>{t('error.action', { message: state.error })}</span>
+                  <span>{t('error.action', { message: state.catalogError })}</span>
                   <button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button>
                 </div>
               )}

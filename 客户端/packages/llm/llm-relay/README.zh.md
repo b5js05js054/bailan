@@ -33,9 +33,10 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `relayURL` | 必填 | 中继服务器的源 |
-| `displayName` | `Relay` | 模型选择器中显示的名称 |
+| `displayName` | `DevinHub` | 模型选择器中显示的名称 |
 | `modelsMaxAgeMs` | `600,000` | 列表过期后下次访问时刷新 |
 | `modelsTimeoutMs` | `10,000` | 单次列表请求的超时 |
+| `modelsPollMs` | `15,000` | Host 后台刷新间隔；`0` 禁用轮询 |
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

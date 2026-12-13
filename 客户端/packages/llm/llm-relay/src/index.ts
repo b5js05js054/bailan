@@ -33,7 +33,7 @@ export interface Config {
 /** Validated options. */
 export const Config = Schema.object({
   relayURL: Schema.string().required(),
-  displayName: Schema.string().default('BaiLan'),
+  displayName: Schema.string().default('DevinHub'),
   modelsMaxAgeMs: Schema.number().min(0).default(600_000),
   modelsTimeoutMs: Schema.number().min(1).max(120_000).default(10_000),
   modelsPollMs: Schema.number().min(0).default(15_000),
@@ -188,7 +188,7 @@ class RelayAdapter extends PiAiAdapter {
 
 export function apply(ctx: Context, config: Config): void {
   const baseURL = relayBaseURL(config.relayURL)
-  const displayName = config.displayName ?? 'BaiLan'
+  const displayName = config.displayName ?? 'DevinHub'
   const maxAge = config.modelsMaxAgeMs ?? 600_000
   const timeout = config.modelsTimeoutMs ?? 10_000
   const pollMs = config.modelsPollMs ?? 15_000
