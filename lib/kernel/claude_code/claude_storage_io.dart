@@ -1,0 +1,185 @@
+import 'dart:io';
+
+import 'package:bao_remote/local.dart';
+import 'package:path/path.dart' as p;
+
+import '../../platform/data_dir.dart';
+import '../antigravity/agy_transport_io.dart';
+import '../agent_kernel.dart';
+
+/// Claude Code's own record of its sessions on this machine (see
+/// [ClaudeSessions]).
+class ClaudeStorage implements SessionCatalog, MovesSessions {
+  const ClaudeStorage({this.configDir, this.tempDir, this.cacheFile});
+
+  /// Where Claude Code keeps its state; by default `BAOCODE_CLAUDE_DATA_PATH`
+  /// as the login shell has it, else `CLAUDE_CONFIG_DIR`, else
+  /// `<home>/.claude`.
+  final String? configDir;
+
+  /// Where it keeps what a session's tasks print (`claude-<uid>/`); the
+  /// system's temporary folder by default.
+  final String? tempDir;
+
+  /// Where what was made of each session file is kept between runs; in the
+  /// app's cache folder by default.
+  final String? cacheFile;
+
+  ClaudeSessions get _sessions => ClaudeSessions(
+    configDir: configDir,
+    tempDir: tempDir,
+    cacheFile:
+        cacheFile ??
+        p.join(DataDirectory.current.cacheDir, 'claude-sessions.json'),
+  );
+
+  @override
+  Future<void> delete(String id) async {
+    // What Antigravity kept of it, if it ran there: its process ended,
+    // its files gone with the conversation's.
+    try {
+      await AgyTransport.forget(
+        id,
+        configDir ?? await ClaudeEnvironment.configDir(),
+      );
+    } on Object {
+      // The conversation goes all the same.
+    }
+    await _sessions.delete(id);
+  }
+
+  @override
+  Future<int> moveSessions(String from, String to) => _sessions.move(from, to);
+
+  @override
+  Future<List<ProjectRecord>> projects() async => [
+    for (final project in await _sessions.projects()) projectRecord(project),
+  ];
+
+  @override
+  Future<List<SessionRecord>> sessionsIn(String cwd) async {
+    return sessionsFor(
+      await _sessions.projects(),
+      path: cwd,
+      realPath: _localRealPath(cwd),
+      cwd: cwd,
+    );
+  }
+
+  static String? _localRealPath(String path) {
+    try {
+      return p.normalize(Directory(path).resolveSymbolicLinksSync());
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// The sessions of every project in [projects] that refers to [path]
+  /// (matching through symbolic links via [realPath] and each project's
+  /// resolved path), newest first and deduplicated by id, with each record's
+  /// `cwd` set to [cwd].
+  static List<SessionRecord> sessionsFor(
+    Iterable<ClaudeProjectSummary> projects, {
+    required String path,
+    String? realPath,
+    required String cwd,
+    p.Context? paths,
+  }) {
+    final matched = [
+      for (final project in projects)
+        if (project.matchesPath(path, targetRealPath: realPath, context: paths))
+          ...project.sessions,
+    ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final seen = <String>{};
+    return [
+      for (final session in matched)
+        if (seen.add(session.id))
+          SessionRecord(
+            id: session.id,
+            title: session.title,
+            updatedAt: session.updatedAt,
+            cwd: cwd,
+            path: session.path,
+          ),
+    ];
+  }
+
+  /// What the session [id] kept of its goal (see [ClaudeSessions.goal]).
+  Future<List<Map<String, Object?>>> goal(String id) => _sessions.goal(id);
+
+  /// Copies the session [id] into a new one, [into] (see
+  /// [ClaudeSessions.fork]): its file.
+  Future<String> fork(
+    String id,
+    String into, {
+    String? before,
+    String? title,
+  }) => _sessions.fork(id, into, before: before, title: title);
+
+  /// The session's conversation along the branch it ended on.
+  static Future<List<Map<String, Object?>>> read(SessionRecord session) {
+    final path = session.path;
+    if (path == null) return Future.value(const []);
+    return ClaudeSessions.read(path);
+  }
+
+  /// Where per-session `.idx.gz` turn indexes are kept on this machine.
+  static String get indexCacheDir =>
+      p.join(DataDirectory.current.cacheDir, 'session-index');
+
+  /// Some of it (see [ClaudeSessions.readPage]).
+  static Future<ClaudeHistoryPage> readPage(
+    SessionRecord session, {
+    required int turns,
+    String? before,
+    String? until,
+  }) {
+    final path = session.path;
+    if (path == null) return Future.value(const ClaudeHistoryPage([]));
+    return ClaudeSessions.readPage(
+      path,
+      turns: turns,
+      before: before,
+      until: until,
+      indexDir: indexCacheDir,
+    );
+  }
+
+  /// Searches unloaded turns of [session] before [before] using its persisted
+  /// [SessionIndex].
+  static Future<List<IndexedTurnHit>> searchEarlier(
+    SessionRecord session,
+    String patternSource, {
+    required bool caseSensitive,
+    String? before,
+  }) {
+    final path = session.path;
+    if (path == null) return Future.value(const []);
+    return ClaudeSessions.searchEarlier(
+      path,
+      patternSource,
+      caseSensitive: caseSensitive,
+      before: before,
+      indexDir: indexCacheDir,
+    );
+  }
+
+  /// [project] as the kernels list it, its folder and sessions' given by
+  /// [location] (on another machine, see host.dart).
+  static ProjectRecord projectRecord(
+    ClaudeProjectSummary project, {
+    String Function(String path)? location,
+  }) => ProjectRecord(
+    path: location?.call(project.path) ?? project.path,
+    sessions: [
+      for (final session in project.sessions)
+        SessionRecord(
+          id: session.id,
+          title: session.title,
+          updatedAt: session.updatedAt,
+          cwd: location?.call(session.cwd) ?? session.cwd,
+          path: session.path,
+        ),
+    ],
+  );
+}

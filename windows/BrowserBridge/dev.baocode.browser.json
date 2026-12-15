@@ -1,0 +1,9 @@
+{
+  "name": "dev.baocode.browser",
+  "description": "bailan",
+  "path": "baocode-browser-host.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://jfjagocghaaheooicmdnhcholmgdkngk/"
+  ]
+}
