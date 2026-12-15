@@ -16,6 +16,7 @@ Then the summary itself, in <summary> tags, under these headings:
 - What is known: the technical facts, tools and ideas the work rests on.
 - Files: each file that was read, changed or made, why it matters, what was changed, and the code worth keeping in full.
 - Problems: what failed, how it was fixed, and what the user said of it.
+- Task list: the latest complete successful TodoWrite list, preserving each item's exact content and status; say none if there is no current list. Never infer that an item is complete.
 - The user's words: each thing the user wrote (not tool results), as nearly as it was written.
 - Still to do: what the user asked for and is not done.
 - Where it stopped: exactly what was being done last, with files and code.
@@ -46,9 +47,10 @@ String compactedSummary(String summary, {String? transcriptPath}) {
     ],
     '',
     'Go on with the work where it stopped, without asking the user anything '
-        'first. Do not mention this summary or retell it, and do not '
-        'announce that you are going on: just take the next step, as though '
-        'nothing had come between.',
+        'first. If the summary has an unfinished task list, restore the full list '
+        'with TodoWrite before making further project changes. Do not mention '
+        'this summary or retell it, and do not announce that you are going on: '
+        'just take the next step, as though nothing had come between.',
   ].join('\n');
 }
 

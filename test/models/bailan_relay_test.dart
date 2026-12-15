@@ -32,6 +32,8 @@ void main() {
   late Completer<void> opened;
   late bool cancel;
   late int catalogVersion;
+  late List<Map<String, Object?>> extraModels;
+  late String? mediaContent;
   late Map<String, Object> billing;
   late Map<String, Object> shopResponse;
   late bool purchased;
@@ -83,6 +85,8 @@ void main() {
     rejectHeartbeat = cancel = false;
     opened = Completer();
     catalogVersion = 1;
+    extraModels = [];
+    mediaContent = null;
     billing = {};
     purchased = false;
     shopResponse = {
@@ -175,7 +179,7 @@ void main() {
         '/api/license/shop/buy' => shopResponse,
         '/api/v1/models' => {
           'data': [
-            {'id': 'video-only', 'media_kind': 'video'},
+            ...extraModels,
             if (catalogVersion == 1)
               {
                 'id': 'z/chat',
@@ -217,6 +221,28 @@ void main() {
           charset: 'utf-8',
         );
         response.writeln(': keep-alive');
+        if (mediaContent case final content?) {
+          for (final delta in [
+            {'role': 'assistant', 'content': ''},
+            {'reasoning_content': 'Generating\n'},
+            {'content': content},
+            <String, Object?>{},
+          ]) {
+            response.writeln(
+              'data: ${jsonEncode({
+                'id': 'chatcmpl-media',
+                'object': 'chat.completion.chunk',
+                'model': body['model'],
+                'choices': [
+                  {'index': 0, 'delta': delta, 'finish_reason': delta.isEmpty ? 'stop' : null},
+                ],
+              })}',
+            );
+          }
+          response.writeln('data: [DONE]');
+          await response.close();
+          return;
+        }
         for (final delta in [
           {
             'tool_calls': [
@@ -261,6 +287,129 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
+
+  test(
+    'the relay catalog keeps media entries and every distinct model ID',
+    () async {
+      extraModels = [
+        {
+          'id': 'first-model',
+          'name': 'Shared label',
+          'input_modalities': ['text'],
+        },
+        {
+          'id': 'second-model',
+          'name': 'Shared label',
+          'input_modalities': ['text'],
+        },
+        {
+          'id': 'minimax-h3',
+          'name': 'MiniMax-H3',
+          'input_modalities': ['text'],
+        },
+        {
+          'id': 'gpt-image-2',
+          'name': 'GPT Image 2',
+          'media_kind': 'image',
+          'input_modalities': ['text'],
+        },
+        {
+          'id': 'relay-video',
+          'name': 'Video',
+          'media_kind': 'video',
+          'input_modalities': ['text'],
+        },
+      ];
+      await relay.signIn(acceptHttp: true);
+      expect(relay.error, isNull);
+      expect(store.proxyModelRefs, [
+        '@bailan/first-model',
+        '@bailan/second-model',
+        '@bailan/minimax-h3',
+        '@bailan/gpt-image-2',
+        '@bailan/relay-video',
+        '@bailan/z/chat',
+        '@bailan/a-chat',
+      ]);
+      expect(relay.provider!.model('gpt-image-2')!.displayName, 'GPT Image 2');
+      expect(store.imageModels, isEmpty);
+    },
+  );
+
+  for (final (kind, id, content) in [
+    (
+      'image',
+      'gpt-image-2',
+      '![生成的图片](https://relay.invalid/v1/media/files/image.png)',
+    ),
+    (
+      'video',
+      'relay-video',
+      '视频已生成：[点击播放或下载](https://relay.invalid/v1/media/files/video.mp4)',
+    ),
+  ]) {
+    test(
+      'a media-only $kind catalog can be selected and used through Chat',
+      () async {
+        catalogVersion = 0;
+        extraModels = [
+          {
+            'id': id,
+            'name': 'Media',
+            'media_kind': kind,
+            'input_modalities': ['text'],
+          },
+        ];
+        mediaContent = content;
+        await relay.signIn(acceptHttp: true);
+        expect(relay.error, isNull);
+        expect(store.defaultModel, '@bailan/$id');
+        expect(store.proxyModelRefs, ['@bailan/$id']);
+        final model = store.resolve(store.defaultModel)!.$2;
+        expect(model.id, id);
+        expect(store.imageModels, isEmpty);
+
+        final proxy = ModelProxy(
+          provider: store.provider,
+          key: store.requestKey,
+          findProxy: (_) => 'DIRECT',
+        );
+        addTearDown(proxy.close);
+        final endpoint = await proxy.endpoint('bailan');
+        final answer = await post(
+          Uri.parse('${endpoint.baseUrl}/v1/messages'),
+          {
+            'model': model.id,
+            'stream': true,
+            'max_tokens': 1024,
+            'messages': [
+              {'role': 'user', 'content': 'Draw a cat'},
+            ],
+          },
+          headers: {'x-api-key': endpoint.token},
+        );
+        expect(answer.status, 200);
+        expect(calls.last.path, '/api/v1/chat/completions');
+        expect(calls.last.auth, calls[2].auth);
+        expect(calls.last.body['model'], id);
+        expect((calls.last.body['messages'] as List).last, {
+          'role': 'user',
+          'content': 'Draw a cat',
+        });
+        expect(
+          answer.data
+              .where((event) => event['type'] == 'content_block_delta')
+              .map((event) => event['delta'])
+              .whereType<Map>()
+              .where((delta) => delta['type'] == 'text_delta')
+              .map((delta) => delta['text'])
+              .join(),
+          content,
+        );
+        expect(answer.text, contains('"stop_reason":"end_turn"'));
+      },
+    );
+  }
 
   test('shop requests use the account and return only on-sale packs', () async {
     await expectLater(relay.shopCatalog(), throwsA(isA<RelayError>()));

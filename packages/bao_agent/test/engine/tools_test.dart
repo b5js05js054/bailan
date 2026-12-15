@@ -122,23 +122,72 @@ void main() {
     });
 
     test(
-      'no to-do list tools: TodoWrite and TaskOutput are not offered',
+      'TodoWrite replaces the full list without a permission prompt',
       () async {
         h = await Harness.start();
-        h.model.script.add(Reply.text('ok'));
-        await h.turn('plan');
-        final names = [
-          for (final tool in h.model.turns.single.body['tools']! as List)
-            (tool as Map)['name'],
+        h.model.script.addAll([
+          Reply.tool('TodoWrite', {
+            'todos': [
+              {
+                'id': 'read',
+                'content': 'Read the existing flow',
+                'status': 'completed',
+                'activeForm': 'Reading the existing flow',
+              },
+              {
+                'id': 'implement',
+                'content': 'Implement the change',
+                'status': 'in_progress',
+              },
+            ],
+          }),
+          Reply.tool('TodoWrite', {'todos': []}),
+          Reply.text('done'),
+        ]);
+
+        await h.turn('Implement a multi-step change');
+
+        final tools = [
+          for (final tool in h.model.turns.first.body['tools']! as List)
+            (tool as Map).cast<String, Object?>(),
         ];
-        expect(names, isNot(contains('TodoWrite')));
-        expect(names, isNot(contains('TaskOutput')));
-        expect(
-          names,
-          containsAll(['CronCreate', 'ScheduleWakeup', 'SendMessage']),
+        final todoTool = tools.singleWhere(
+          (tool) => tool['name'] == 'TodoWrite',
         );
+        final schema = (todoTool['input_schema'] as Map)
+            .cast<String, Object?>();
+        expect(schema['required'], ['todos']);
+        expect(h.permissionRequests, isEmpty);
+        expect(h.toolResults, hasLength(2));
+        expect(h.toolResults.first['is_error'], isNot(true));
+        expect('${h.toolResults.first['content']}', contains('1/2 completed'));
+        expect(
+          '${h.toolResults.last['content']}',
+          contains('Cleared the task list'),
+        );
+        expect(jsonEncode(h.of('assistant')), contains('TodoWrite'));
       },
     );
+
+    test('TodoWrite rejects blank task descriptions', () async {
+      h = await Harness.start();
+      h.model.script.addAll([
+        Reply.tool('TodoWrite', {
+          'todos': [
+            {'content': '  ', 'status': 'pending'},
+          ],
+        }),
+        Reply.text('The task description was invalid.'),
+      ]);
+
+      await h.turn('Implement a multi-step change');
+
+      expect(h.toolResults.single['is_error'], isTrue);
+      expect(
+        '${h.toolResults.single['content']}',
+        contains('non-empty content'),
+      );
+    });
   });
 
   group('web', () {

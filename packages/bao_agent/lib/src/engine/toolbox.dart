@@ -8,6 +8,7 @@ import '../tools/schedule_tools.dart';
 import '../tools/session_tools.dart';
 import '../tools/skill_tool.dart';
 import '../tools/team_tools.dart';
+import '../tools/todo_tool.dart';
 import '../tools/tool.dart';
 import '../tools/web_tools.dart';
 import '../tools/worktree_tools.dart';
@@ -46,6 +47,7 @@ class Toolbox {
     const SendMessageTool(),
     const SkillTool(),
     const TaskStopTool(),
+    const TodoWriteTool(),
     _webFetch,
     const WebSearchTool(),
     WriteTool(),
@@ -91,6 +93,7 @@ class Toolbox {
     'EnterPlanMode',
     'ExitPlanMode',
     'ScheduleWakeup',
+    'TodoWrite',
   };
 
   /// [agent]'s tools: those it names (all but the main agent's own when

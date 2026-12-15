@@ -366,7 +366,7 @@ class BailanRelay extends ChangeNotifier {
     if (data['data'] is! List) throw const FormatException();
     final models = <String, ProviderModel>{};
     for (final entry in data['data'] as List) {
-      if (entry is! Map || entry['media_kind'] != null) continue;
+      if (entry is! Map) continue;
       final model = ProviderModel.fromJson({
         'id': entry['id'],
         'label': entry['label'] ?? entry['name'],

@@ -61,6 +61,9 @@ class BailanAccountPage extends StatelessWidget {
     builder: (context, _) {
       final l = context.l10n;
       final current = store.resolve(store.defaultModel)?.$2;
+      final currentLabel = current == null
+          ? null
+          : relay.provider!.labelOf(current);
       final signedIn = relay.signedIn;
       final expires = relay.planExpires?.toLocal();
       final plan = relay.planActive ? l.bailanPlan : l.bailanWallet;
@@ -152,14 +155,14 @@ class BailanAccountPage extends StatelessWidget {
                   trailing: current == null
                       ? null
                       : SettingsDropdown(
-                          current: current.displayName,
+                          current: currentLabel!,
                           width: 240,
                           semanticLabel:
-                              '${l.channelAccountDefaultModel}: ${current.displayName}',
+                              '${l.channelAccountDefaultModel}: $currentLabel',
                           entries: () => [
                             for (final model in relay.provider!.enabledModels)
                               IdeMenuAction(
-                                model.displayName,
+                                relay.provider!.labelOf(model),
                                 checked: model.id == current.id,
                                 onSelected: () => unawaited(
                                   store.setDefaultModel(

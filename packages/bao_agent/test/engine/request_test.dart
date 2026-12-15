@@ -195,6 +195,10 @@ void main() {
         allOf(
           contains('You are the coding agent built into BaoCode.'),
           contains('# How you write'),
+          contains('# Task management'),
+          contains('TodoWrite'),
+          contains('run the narrowest relevant checks'),
+          isNot(contains('Claude 5 family')),
         ),
       );
 
