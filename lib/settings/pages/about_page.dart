@@ -8,14 +8,13 @@ import '../../l10n/l10n.dart';
 import '../../link/link_host.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/codicons.dart';
-import '../../tips/star_prompt.dart' show StarPrompt;
 import '../../update/version.dart';
 import '../../workspace/editor_launcher.dart' show openExternal;
 import '../../workspace/window_header/about_dialog.dart' show aboutIconAsset;
 import 'settings_widgets.dart';
 
-/// Settings → About: the bailan build and website, links to the upstream
-/// project, and this computer's device id for the relay.
+/// Settings → About: the bailan build and website, and this computer's
+/// device id for the relay.
 class AboutSettingsPage extends StatelessWidget {
   const AboutSettingsPage({super.key, this.host});
 
@@ -23,21 +22,12 @@ class AboutSettingsPage extends StatelessWidget {
   final LinkHost? host;
 
   static final website = Uri.parse('https://bailan.08879.cn/');
-  static final issues = StarPrompt.repository.replace(
-    path: '${StarPrompt.repository.path}/issues',
-  );
 
   void _open(Uri url) => unawaited(openExternal('$url'));
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final changelog = Uri.https(
-      'baocode.dev',
-      zh ? '/zh/changelog' : '/changelog',
-    );
-    final repository = StarPrompt.repository;
     return SettingsPage(
       title: l10n.settingsSectionAbout,
       lead: Padding(
@@ -106,41 +96,12 @@ class AboutSettingsPage extends StatelessWidget {
         SettingsCard(
           children: [
             SettingsRow(
-              label: 'GitHub',
-              description: l10n.aboutRepository(
-                '${repository.host}${repository.path}',
-              ),
-              trailing: IdeButton(
-                label: l10n.starPromptStar,
-                icon: Codicons.star,
-                onPressed: () => _open(repository),
-              ),
-            ),
-            SettingsRow(
               label: l10n.aboutWebsite,
               description: website.host,
               trailing: IdeButton(
                 label: l10n.aboutOpen,
                 secondary: true,
                 onPressed: () => _open(website),
-              ),
-            ),
-            SettingsRow(
-              label: l10n.aboutChangelog,
-              description: l10n.aboutChangelogDetail,
-              trailing: IdeButton(
-                label: l10n.aboutOpen,
-                secondary: true,
-                onPressed: () => _open(changelog),
-              ),
-            ),
-            SettingsRow(
-              label: l10n.aboutFeedback,
-              description: l10n.aboutFeedbackDetail,
-              trailing: IdeButton(
-                label: l10n.aboutOpen,
-                secondary: true,
-                onPressed: () => _open(issues),
               ),
             ),
             if (host case final host?) _DeviceIdRow(host: host),

@@ -17,6 +17,7 @@ class _Feed extends ChangeNotifier implements ChatFeed {
   _Feed(this.items);
 
   List<ChatItem> items;
+  bool streaming = false;
 
   @override
   int get itemCount => items.length;
@@ -25,7 +26,7 @@ class _Feed extends ChangeNotifier implements ChatFeed {
   ChatItem itemAt(int index) => items[index];
 
   @override
-  bool get isStreaming => false;
+  bool get isStreaming => streaming;
 
   @override
   bool get isUnprompted => false;
@@ -50,6 +51,113 @@ class _Feed extends ChangeNotifier implements ChatFeed {
 }
 
 void main() {
+  for (final (lifecycle, cooldown) in [
+    (AppLifecycleState.resumed, const Duration(milliseconds: 66)),
+    (AppLifecycleState.inactive, const Duration(milliseconds: 250)),
+  ]) {
+    testWidgets('running file preview chunks show during the words cooldown '
+        'while ${lifecycle.name}', (tester) async {
+      final feed = _Feed([
+        UserMessageItem(text: 'Write a file'),
+        const AssistantTextItem('Writing file step 0'),
+        ToolCallItem(
+          kind: ToolKind.edit,
+          tool: 'Write',
+          target: 'app.dart',
+          status: ToolStatus.running,
+          previewCode: 'class App {}',
+        ),
+        const LiveStatusItem('Writing'),
+      ])..streaming = true;
+      addTearDown(feed.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: TickerMode(enabled: false, child: child!),
+          ),
+          home: Scaffold(body: ChatHistoryView(feed: feed)),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(lifecycle);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+
+      var rebuilt = 0;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (element.widget is ChatHistoryView) rebuilt++;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      expect(find.text('class App {}'), findsOneWidget);
+
+      // First words-only update starts the cooldown, without changing
+      // the item count, streaming status or running file preview.
+      feed.items[1] = const AssistantTextItem('Writing file step 1');
+      feed.notifyListeners();
+      await tester.pump();
+      expect(rebuilt, 1);
+      expect(
+        find.textContaining('Writing file step 1', findRichText: true),
+        findsOneWidget,
+      );
+
+      // A second words-only update really is waiting behind that timer.
+      feed.items[1] = const AssistantTextItem('Writing file step 2');
+      feed.notifyListeners();
+      await tester.pump();
+      expect(rebuilt, 1);
+      expect(
+        find.textContaining('Writing file step 2', findRichText: true),
+        findsNothing,
+      );
+
+      feed.items[2] = ToolCallItem(
+        kind: ToolKind.edit,
+        tool: 'Write',
+        target: 'app.dart',
+        status: ToolStatus.running,
+        previewCode: 'class App { int count = 1; }',
+      );
+      feed.notifyListeners();
+      await tester.pump(); // No time passes: the cooldown is still active.
+      expect(rebuilt, 2);
+      expect(find.text('class App { int count = 1; }'), findsOneWidget);
+      expect(find.text('class App {}'), findsNothing);
+      expect(
+        find.textContaining('Writing file step 2', findRichText: true),
+        findsOneWidget,
+      );
+
+      feed.items[2] = ToolCallItem(
+        kind: ToolKind.edit,
+        tool: 'Write',
+        target: 'app.dart',
+        status: ToolStatus.running,
+        previewCode: 'class App { int count = 2; }',
+      );
+      feed.notifyListeners();
+      await tester.pump();
+      expect(rebuilt, 3);
+      expect(find.text('class App { int count = 2; }'), findsOneWidget);
+      expect(find.text('class App { int count = 1; }'), findsNothing);
+
+      // Preview updates flush the waiting words too; timer expiry must
+      // neither rebuild the history again nor bring back stale content.
+      await tester.pump(cooldown + const Duration(milliseconds: 1));
+      expect(rebuilt, 3);
+      expect(find.text('class App { int count = 2; }'), findsOneWidget);
+      expect(find.text('class App { int count = 1; }'), findsNothing);
+      expect(find.text('class App {}'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('a long conversation has rows for what shows, not the '
       'hundreds folded away; rebuilt, it builds them anew', (tester) async {
     tester.view.physicalSize = const Size(1000, 700);

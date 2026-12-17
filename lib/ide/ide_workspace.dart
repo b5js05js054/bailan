@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:bao_editor/monaco/flutter/editor_document_model.dart';
 
+import '../platform/unsaved_files.dart';
+
 import 'file_encoding.dart';
 import 'file_service.dart';
 import 'file_views.dart';
@@ -321,8 +323,17 @@ class IdeWorkspace extends ChangeNotifier
            },
        _watchLocalDirectory = watchLocal ?? watchDirectory {
     addListener(_watchOpenFiles);
+    UnsavedFiles.register(_hasUnsavedLocalFile);
     _setRoots(roots);
   }
+
+  bool _hasUnsavedLocalFile(String path) => _documents.any(
+    (doc) =>
+        doc.isFile &&
+        doc.dirty &&
+        (doc.isLocal || files is! IdeHostFiles) &&
+        p.equals(p.normalize(doc.path), p.normalize(path)),
+  );
 
   /// The project's folder; a multi-folder workspace's own (empty) folder
   /// when it has [roots].
@@ -1250,21 +1261,8 @@ class IdeWorkspace extends ChangeNotifier
           (isLocal ? _watchLocalDirectory : _watchDirectory)(directory)
               .listen((_) {
                 _changedDirectories.add(entry);
-                final hasTail = _documents.any(
-                  (d) =>
-                      d.tailing &&
-                      d.isLocal == isLocal &&
-                      pathsFor(d).dirname(d.path) == directory,
-                );
-                if (hasTail) {
-                  // Throttle rather than trailing-edge debounce so continuously written
-                  // log files do not starve reloads.
-                  _changesTimer ??= Timer(_changesDelay, _reloadChanged);
-                } else {
-                  // A write comes as several events; read once they settle.
-                  _changesTimer?.cancel();
-                  _changesTimer = Timer(_changesDelay, _reloadChanged);
-                }
+                // Bounded refreshes while an agent continuously generates code.
+                _changesTimer ??= Timer(_changesDelay, _reloadChanged);
               });
     }
   }
@@ -1775,6 +1773,7 @@ class IdeWorkspace extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    UnsavedFiles.unregister(_hasUnsavedLocalFile);
     _changesTimer?.cancel();
     _tailTimer?.cancel();
     _tailTimer = null;

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:baocode/settings/user_settings.dart';
 import 'package:baocode/usage/usage_ledger.dart';
 import 'package:baocode/usage/usage_prices.dart';
 import 'package:baocode/usage/usage_query.dart';
@@ -5,6 +8,18 @@ import 'package:baocode/usage/usage_record.dart';
 import 'package:baocode/usage/usage_skill.dart';
 import 'package:baocode/usage/usage_tools.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _RecordingSettings extends UserSettings {
+  _RecordingSettings(super.path);
+
+  int writes = 0;
+
+  @override
+  Future<void> update(String key, Object? value) {
+    writes++;
+    return super.update(key, value);
+  }
+}
 
 UsageCall _call(
   DateTime at, {
@@ -256,6 +271,238 @@ void main() {
       expect(prices.all, isEmpty);
     });
   });
+
+  test(
+    'relay catalog maps explicit prices without treating ratio or free as USD',
+    () async {
+      final prices = UsagePrices();
+      await prices.syncRelay('bailan', [
+        {
+          'id': 'priced',
+          'price_in': 2,
+          'price_out': 8,
+          'cache_read': 0.2,
+          'cache_write': 1.5,
+          'currency': 'cny',
+          'billing_mode': 'token',
+          'ratio': 4,
+          'category_multiplier': 0.5,
+          'free': false,
+          'tiers': [
+            {'threshold': 100000, 'ratio': 0.5},
+          ],
+          'schedule': {
+            'timezone': 'UTC',
+            'slots': [
+              {
+                'start': '00:00',
+                'end': '12:00',
+                'price_input': 2,
+                'price_output': 8,
+              },
+            ],
+          },
+        },
+        {
+          'id': 'request-priced',
+          'billing_mode': 'request',
+          'request': 0.05,
+          'currency': 'USD',
+        },
+        {'id': 'ratio-only', 'ratio': 0.3, 'free': false},
+        {'id': 'free-only', 'free': true, 'ratio': 0},
+      ]);
+
+      final priced = prices.of('bailan', 'priced');
+      expect(priced, isNotNull);
+      expect(priced!.input, 2);
+      expect(priced.output, 8);
+      expect(priced.cacheRead, 0.2);
+      expect(priced.cacheWrite, 1.5);
+      expect(priced.currency, 'CNY');
+      expect(priced.tiers, hasLength(1));
+      expect(priced.tiers.single.over, 100000);
+      expect(priced.tiers.single.input, 1);
+      expect(priced.schedule?.windows, hasLength(1));
+
+      final request = prices.of('bailan', 'request-priced');
+      expect(request?.perCall, 0.05);
+      expect(request?.currency, 'USD');
+      expect(prices.of('bailan', 'ratio-only'), isNull);
+      expect(prices.of('bailan', 'free-only'), isNull);
+    },
+  );
+
+  test('relay catalog polling never writes user settings', () async {
+    final directory = await Directory.systemTemp.createTemp('relay-prices-');
+    final file = File('${directory.path}/settings.json');
+    const original = '{"editor.fontSize": 15}';
+    await file.writeAsString(original);
+    final settings = _RecordingSettings(file.path);
+    final prices = UsagePrices();
+    addTearDown(() async {
+      prices.dispose();
+      settings.dispose();
+      await directory.delete(recursive: true);
+    });
+    await settings.load();
+    prices.follow(settings);
+    var changes = 0;
+    prices.addListener(() => changes++);
+    const catalog = [
+      {'id': 'x', 'price_in': 2, 'price_out': 8, 'currency': 'USD'},
+    ];
+
+    await prices.syncRelay('bailan', catalog);
+    await prices.syncRelay('bailan', catalog);
+
+    expect(prices.of('bailan', 'x')?.input, 2);
+    expect(settings.writes, 0);
+    expect(await file.readAsString(), original);
+    expect(prices.all, isEmpty);
+    expect(prices.versions('bailan/x'), isEmpty);
+    expect(changes, 1);
+  });
+
+  test(
+    'relay catalog preserves manual price versions and their dates',
+    () async {
+      final prices = UsagePrices();
+      addTearDown(prices.dispose);
+      const first = ModelPrice(input: 5, output: 15, currency: 'CNY');
+      final later = ModelPrice(
+        input: 6,
+        output: 18,
+        currency: 'CNY',
+        from: DateTime(2026, 11, 2),
+      );
+      await prices.put('bailan/x', first);
+      await prices.put('bailan/x', later);
+      await prices.syncRelay('bailan', const [
+        {'id': 'x', 'price_in': 2, 'price_out': 8, 'currency': 'USD'},
+      ]);
+
+      expect(prices.of('bailan', 'x'), later);
+      expect(prices.of('bailan', 'x', at: now), first);
+      expect(prices.versions('bailan/x'), [first, later]);
+      await prices.update({'bailan/x': null});
+      expect(prices.of('bailan', 'x')?.input, 2);
+      expect(prices.of('bailan', 'x')?.currency, 'USD');
+    },
+  );
+
+  test(
+    'relay catalog prices precede global prices and upstream rates',
+    () async {
+      final prices = UsagePrices(
+        {'*/x': const ModelPrice(input: 10, output: 20)},
+        {'bailan': const UpstreamRate(multiplier: 3)},
+      );
+      addTearDown(prices.dispose);
+      await prices.syncRelay('bailan', const [
+        {'id': 'x', 'price_in': 2, 'price_out': 8, 'currency': 'CNY'},
+      ]);
+
+      expect(prices.of('bailan', 'x')?.input, 2);
+      expect(prices.of('bailan', 'x')?.currency, 'CNY');
+      await prices.syncRelay('bailan', const []);
+      final fallback = prices.of('bailan', 'x')!;
+      expect(fallback.input, 10);
+      expect(fallback.multiplier, 3);
+      expect(
+        fallback.cost(
+          _call(now, provider: 'bailan', model: 'x', cacheRead: 0, output: 0),
+        ),
+        30,
+      );
+    },
+  );
+
+  test(
+    'relay catalog replaces stale prices only for its own upstream',
+    () async {
+      final prices = UsagePrices();
+      addTearDown(prices.dispose);
+      const catalog = [
+        {'id': 'removed', 'price_in': 2, 'price_out': 8, 'currency': 'USD'},
+        {'id': 'unpriced', 'price_in': 3, 'price_out': 9, 'currency': 'USD'},
+        {'id': 'changed', 'price_in': 4, 'price_out': 10, 'currency': 'USD'},
+      ];
+      await prices.syncRelay('bailan', catalog);
+      await prices.syncRelay('other', catalog);
+      var changes = 0;
+      prices.addListener(() => changes++);
+      await prices.syncRelay('bailan', const [
+        {'id': 'unpriced', 'ratio': 2},
+        {'id': 'changed', 'price_in': 5, 'price_out': 12, 'currency': 'USD'},
+      ]);
+
+      expect(prices.of('bailan', 'removed'), isNull);
+      expect(prices.of('bailan', 'unpriced'), isNull);
+      expect(prices.of('bailan', 'changed')?.input, 5);
+      expect(prices.of('other', 'removed')?.input, 2);
+      expect(prices.of('other', 'unpriced')?.input, 3);
+      expect(changes, 1);
+      await prices.syncRelay('bailan', const []);
+      expect(prices.of('bailan', 'changed'), isNull);
+      expect(prices.of('other', 'changed')?.input, 4);
+      expect(changes, 2);
+      await prices.syncRelay('bailan', const []);
+      expect(changes, 2);
+    },
+  );
+
+  test(
+    'relay catalog without a currency leaves token and request costs unknown',
+    () async {
+      final prices = UsagePrices();
+      addTearDown(prices.dispose);
+      await prices.syncRelay('bailan', const [
+        {'id': 'tokens', 'price_in': 2, 'price_out': 8},
+        {'id': 'request', 'billing_mode': 'request', 'price_request': 0.05},
+        {'id': 'blank', 'price_in': 2, 'price_out': 8, 'currency': ' '},
+        {'id': 'invalid', 'price_in': 2, 'price_out': 8, 'currency': 123},
+      ]);
+
+      for (final model in ['tokens', 'request', 'blank', 'invalid']) {
+        expect(prices.of('bailan', model), isNull);
+      }
+      final cost = prices.costOf([
+        for (final model in ['tokens', 'request', 'blank', 'invalid'])
+          _call(now, provider: 'bailan', model: model),
+      ]);
+      expect(cost.unpriced, 4);
+      expect(cost.byCurrency, isEmpty);
+    },
+  );
+
+  test(
+    'relay catalog prices have their own source in agent tool reports',
+    () async {
+      final prices = UsagePrices(
+        {'*/x': const ModelPrice(input: 10, output: 20)},
+        {'bailan': const UpstreamRate(multiplier: 3)},
+      );
+      final ledger = UsageLedger(MemoryUsageStorage(), clock: () => now);
+      addTearDown(prices.dispose);
+      addTearDown(ledger.dispose);
+      ledger.record(_call(now, provider: 'bailan', model: 'x'));
+      ledger.flush();
+      await prices.syncRelay('bailan', const [
+        {'id': 'x', 'price_in': 2, 'price_out': 8, 'currency': 'CNY'},
+      ]);
+      final listed = await UsageTools.pricesOf(
+        const {},
+        ledger: ledger,
+        prices: prices,
+        now: now,
+      );
+      final model = (listed['modelsCalledLast30Days']! as List).single as Map;
+      expect((model['price'] as Map)['input'], 2);
+      expect(model['pricedAs'], 'relay catalog');
+      expect((listed['prices'] as Map).keys, ['*/x']);
+    },
+  );
 
   test("the skill is written where there is none or it is BaoCode's", () {
     final text = UsageSkill.text();

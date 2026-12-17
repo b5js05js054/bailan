@@ -8,6 +8,7 @@ import 'package:baocode/models/proxy/model_proxy.dart';
 import 'package:baocode/models/secret_store.dart';
 import 'package:baocode/settings/settings_transfer.dart';
 import 'package:baocode/settings/user_settings.dart';
+import 'package:baocode/usage/usage_prices.dart';
 import 'package:baocode/platform/data_dir.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -668,6 +669,26 @@ void main() {
       expect(relay.error, isNotNull);
     },
   );
+
+  test('an empty relay catalog clears previously synced prices', () async {
+    final previous = UsagePrices.current;
+    final prices = UsagePrices();
+    UsagePrices.current = prices;
+    addTearDown(() {
+      UsagePrices.current = previous;
+      prices.dispose();
+    });
+    billing = {'price_in': 2, 'price_out': 8, 'currency': 'USD'};
+    await relay.signIn(acceptHttp: true);
+    expect(prices.of(BailanRelay.id, 'z/chat')?.input, 2);
+
+    catalogVersion = 0;
+    await relay.refresh();
+
+    expect(relay.provider, isNull);
+    expect(relay.error, isNotNull);
+    expect(prices.of(BailanRelay.id, 'z/chat'), isNull);
+  });
 
   test('cancel closes the callback without exchanging a code', () async {
     cancel = true;

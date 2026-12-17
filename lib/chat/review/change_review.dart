@@ -370,6 +370,37 @@ class ChangeReview extends ChangeNotifier {
     });
   }
 
+  /// Refreshes provisional disk contents without ending their write or
+  /// rebasing against the agent's own previous fragment.
+  Future<void> streamed(
+    String path, {
+    required String phase,
+    String? original,
+    String? turn,
+  }) {
+    final key = _key(path);
+    return _enqueue(() async {
+      var entry = _entries[key];
+      if (entry == null) {
+        final base = await _baseOf(key, OriginalText(original));
+        if (base == null) return;
+        entry = _entries[key] = _Entry(base.base);
+        _stepBefore(turn, key, base.base);
+      }
+      entry.writing = phase == 'begin' || phase == 'delta' ? 1 : 0;
+      if (phase == 'conflict') {
+        entry.current = await _store.current(key);
+        entry.conflict = true;
+      } else {
+        await _taken(entry, key, turn: turn);
+      }
+      await _refresh();
+      if (entry.writing == 0) await _persist();
+    });
+  }
+
+  bool isWriting(String path) => (_entries[_key(path)]?.writing ?? 0) > 0;
+
   /// [entry]'s file as it is now is what the agent left (in [turn], else
   /// the last turn that changed it).
   Future<void> _taken(_Entry entry, String key, {String? turn}) async {
@@ -554,6 +585,7 @@ class ChangeReview extends ChangeNotifier {
     final kept = [for (final path in paths) _key(path)];
     return _enqueue(() async {
       for (final path in kept) {
+        if (isWriting(path)) continue;
         _unseen.remove(path);
         _entries.remove(path);
       }
@@ -577,7 +609,7 @@ class ChangeReview extends ChangeNotifier {
     return _enqueue(() async {
       for (final path in wanted) {
         final entry = _entries[path];
-        if (entry == null || !entry.pending) continue;
+        if (entry == null || !entry.pending || entry.writing > 0) continue;
         try {
           if (await _undo(path, entry)) {
             _entries.remove(path);
@@ -793,7 +825,7 @@ class ChangeReview extends ChangeNotifier {
     unawaited(
       _enqueue(() async {
         final entry = _entries[key];
-        if (entry == null) return completer.complete();
+        if (entry == null || entry.writing > 0) return completer.complete();
         try {
           final mode = entry.base?.mode ?? entry.after?.mode ?? '100644';
           entry.base = await _store.store(utf8.encode(base), mode: mode);

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'bailan_login.dart';
 import 'bailan_shop.dart';
 import 'model_provider.dart';
+import '../usage/usage_prices.dart';
 import 'secret_store.dart';
 
 /// The deployment is chosen at build time, never by an imported workspace.
@@ -382,6 +383,9 @@ class BailanRelay extends ChangeNotifier {
       });
       if (model != null) models[model.id] = model;
     }
+    // Keep local usage estimates in sync with explicit relay prices. Missing
+    // prices remain unknown; an empty catalog also clears stale prices.
+    unawaited(UsagePrices.current.syncRelay(id, data['data'] as List));
     if (models.isEmpty) {
       provider = null;
       throw const RelayError('No chat models available.');

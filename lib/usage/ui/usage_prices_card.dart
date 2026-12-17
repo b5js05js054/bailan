@@ -54,10 +54,7 @@ class UsagePricesCard extends StatelessWidget {
           // Its own price, else any upstream's, else one to be its own.
           final own = UsagePrices.key(upstream, model);
           final any = UsagePrices.key(null, model);
-          final key =
-              prices.all.containsKey(own) || !prices.all.containsKey(any)
-              ? own
-              : any;
+          final key = prices.basisOf(upstream, model)?.key ?? own;
           if (!seen.add(key)) continue;
           rows.add(
             _Row(
@@ -72,8 +69,7 @@ class UsagePricesCard extends StatelessWidget {
                   // Any upstream's: those it prices, none of their own.
                   if (m == model &&
                       (u == upstream ||
-                          (key == any &&
-                              !prices.all.containsKey(UsagePrices.key(u, m)))))
+                          (key == any && prices.basisOf(u, m)?.key == any)))
                     ...calls,
               ]),
             ),

@@ -304,6 +304,7 @@ class ToolCallItem extends ChatItem {
     this.label,
     this.status = ToolStatus.succeeded,
     this.output,
+    this.previewCode,
     this.tool,
     this.callId,
     this.input = const {},
@@ -327,6 +328,10 @@ class ToolCallItem extends ChatItem {
 
   /// What it returned, shown on demand.
   final String? output;
+
+  /// Proposed source while a file-writing tool is running, not a guarantee
+  /// of what is saved on disk.
+  final String? previewCode;
 
   /// The tool's own name (an MCP tool's, without its server's), for a
   /// kind each of whose tools shows its own way.
@@ -666,6 +671,7 @@ class CodeDiffItem extends ChatItem {
     required this.lines,
     this._added,
     this._removed,
+    this.streamed = false,
   });
 
   final String fileName;
@@ -686,6 +692,10 @@ class CodeDiffItem extends ChatItem {
   final List<DiffLine> lines;
   final int? _added;
   final int? _removed;
+
+  /// Whether this diff came from a streamed file write and should reveal
+  /// its added code progressively when it first appears.
+  final bool streamed;
 
   /// Lines added and removed in all, [lines] shown or not.
   int get added =>

@@ -690,8 +690,12 @@ abstract final class UsageTools {
     }
 
     String? pricedAs(String upstream, String model) {
-      if (prices.all.containsKey(UsagePrices.key(upstream, model))) {
+      final own = UsagePrices.key(upstream, model);
+      if (prices.all.containsKey(own)) {
         return 'own';
+      }
+      if (prices.basisOf(upstream, model)?.key == own) {
+        return 'relay catalog';
       }
       final rated = prices.rates.containsKey(upstream);
       if (prices.all.containsKey(UsagePrices.key(null, model))) {

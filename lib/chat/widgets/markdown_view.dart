@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../ide/ide_hover.dart';
 import '../../ide/ide_quick_input.dart' show IdeKeycap;
+import '../../models/bailan_media.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/codicons.dart';
 import '../../theme/material_file_icons.dart';
@@ -28,6 +29,7 @@ import 'markdown_html.dart';
 import 'markdown_math.dart';
 import 'markdown_tags.dart';
 import 'mermaid_code_block.dart';
+import 'relay_media.dart';
 import 'selectable_token.dart';
 import 'table_selection.dart';
 import 'will_change_paint.dart';
@@ -55,6 +57,7 @@ class MarkdownView extends StatefulWidget {
   static const blockSyntaxes = <md.BlockSyntax>[
     CodeCitationFenceSyntax(),
     MathBlockSyntax(),
+    RelayVideoBlockSyntax(),
   ];
   static List<md.InlineSyntax> get inlineSyntaxes => [
     InlineMathSyntax(),
@@ -321,8 +324,22 @@ class _MarkdownViewState extends State<MarkdownView> {
     // In a chat whose files open (see FileOpenScope): links to them, and
     // inline code naming one once it is known to be there.
     final files = FileOpenScope.maybeOf(context);
+    Widget remoteImage(String src, String alt) {
+      final uri = bailanMediaUri(src);
+      final fallback = _imageLink(src, alt);
+      return uri != null && bailanImageUri(uri)
+          ? RelayImage(uri: uri, alt: alt, fallback: fallback)
+          : fallback;
+    }
+
     if (files == null) {
-      return MarkdownBlocks(nodes: nodes, style: style ?? baseStyle);
+      return MarkdownBlocks(
+        nodes: nodes,
+        style: style ?? baseStyle,
+        options: MarkdownOptions(
+          image: (src, alt, title, {width, height}) => remoteImage(src, alt),
+        ),
+      );
     }
     Widget? icon(FileLink? link) {
       // Another machine's (see FileLink.machine): not looked for here.
@@ -364,7 +381,7 @@ class _MarkdownViewState extends State<MarkdownView> {
       // An image file as it is; the others of the message a click away.
       image: (src, alt, title, {width, height}) {
         final path = markdownImagePath(src, files);
-        if (path == null) return _imageLink(src, alt);
+        if (path == null) return remoteImage(src, alt);
         return MarkdownImage(
           path: path,
           alt: alt,
@@ -600,7 +617,7 @@ List<String> _imageSources(List<md.Node> nodes) {
   return sources;
 }
 
-/// An image the chat does not show (one on the web: its address could
+/// An image the chat does not show (outside signed relay media: its address could
 /// tell a server what the agent read): its alt text, a link to it.
 Widget _imageLink(String src, String alt) {
   final label = '[${alt.isEmpty ? 'image' : alt}]';
@@ -742,6 +759,8 @@ Widget? _block(
   }
   if (node is! md.Element) return null;
   switch (node.tag) {
+    case 'relay-video':
+      return RelayVideo(src: node.attributes['src']!);
     case 'math':
       return MathView(node.textContent, display: true);
     case 'p':

@@ -758,6 +758,9 @@ class UsagePrices extends ChangeNotifier {
   /// Each key's prices, by the date they are from (none first).
   Map<String, List<ModelPrice>> _prices;
   Map<String, UpstreamRate> _rates;
+
+  /// Relay catalogs are snapshots, separate from the user's saved prices.
+  final Map<String, Map<String, ModelPrice>> _relayPrices = {};
   UserSettings? _settings;
 
   /// Each key's price now (its latest).
@@ -821,6 +824,9 @@ class UsagePrices extends ChangeNotifier {
     if (_pick(_prices[own], at) case final price?) {
       return (price: price, rate: null, key: own);
     }
+    if (_relayPrices[upstream]?[model] case final price?) {
+      return (price: price, rate: null, key: own);
+    }
     final rate = _rates[upstream];
     final any = key(null, model);
     if (_pick(_prices[any], at) case final price?) {
@@ -868,6 +874,195 @@ class UsagePrices extends ChangeNotifier {
     _prices = prices;
     _rates = rates;
     notifyListeners();
+  }
+
+  /// Applies explicit price metadata from a relay model catalog.
+  ///
+  /// Ratios, category multipliers and free flags are catalog metadata, not
+  /// token prices. Entries without a mappable price are left unpriced.
+  /// Replaces only this upstream's in-memory snapshot; user settings and
+  /// manual price versions are never changed by catalog polling.
+  Future<void> syncRelay(String upstream, Iterable<Object?> models) async {
+    final next = <String, ModelPrice>{};
+    for (final raw in models) {
+      if (raw is! Map) continue;
+      final id = _text(raw['id']);
+      if (id == null) continue;
+      final price = _relayPrice(raw);
+      if (price != null) next[id] = price;
+    }
+    if (mapEquals(_relayPrices[upstream] ?? const {}, next)) return;
+    if (next.isEmpty) {
+      _relayPrices.remove(upstream);
+    } else {
+      _relayPrices[upstream] = next;
+    }
+    notifyListeners();
+  }
+
+  static double? _relayNumber(Map raw, List<String> names) {
+    for (final name in names) {
+      if (raw.containsKey(name)) return _number(raw[name]);
+    }
+    return null;
+  }
+
+  static Map<String, Object?> _relayMap(Map raw) => {
+    for (final entry in raw.entries)
+      if (entry.key is String) entry.key as String: entry.value,
+  };
+
+  static PriceTier? _relayTier(Map raw, double input, double output) {
+    final normalized = _relayMap(raw);
+    final ratio = _relayNumber(raw, ['ratio', 'factor']);
+    normalized['over'] ??= raw['threshold'];
+    normalized['upTo'] ??= raw['up_to'];
+    normalized['outputOver'] ??= raw['output_over'];
+    normalized['outputUpTo'] ??= raw['output_up_to'];
+    normalized['input'] ??= _relayNumber(raw, ['price_in', 'price_input']);
+    normalized['output'] ??= _relayNumber(raw, ['price_out', 'price_output']);
+    if (normalized['input'] == null && ratio != null) {
+      normalized['input'] = input * ratio;
+    }
+    if (normalized['output'] == null && ratio != null) {
+      normalized['output'] = output * ratio;
+    }
+    normalized['cacheRead'] ??= _relayNumber(raw, [
+      'cache_read',
+      'price_cache',
+      'cacheRead',
+    ]);
+    normalized['cacheWrite'] ??= _relayNumber(raw, [
+      'cache_write',
+      'price_cache_write',
+      'cacheWrite',
+    ]);
+    normalized['cacheWriteLong'] ??= _relayNumber(raw, [
+      'cache_write_long',
+      'price_cache_write_long',
+      'cacheWriteLong',
+    ]);
+    return PriceTier.fromJson(normalized);
+  }
+
+  static List<PriceTier> _relayTiers(Map raw, double input, double output) {
+    final tiers = <PriceTier>[];
+    if (raw['tiers'] case final List<Object?> values) {
+      for (final value in values) {
+        if (value is Map) {
+          final tier = _relayTier(value, input, output);
+          if (tier != null) tiers.add(tier);
+        }
+      }
+    }
+    if (tiers.isEmpty &&
+        (raw.containsKey('tier_threshold') || raw.containsKey('tier_ratio'))) {
+      final tier = _relayTier(
+        {'threshold': raw['tier_threshold'], 'ratio': raw['tier_ratio']},
+        input,
+        output,
+      );
+      if (tier != null) tiers.add(tier);
+    }
+    return tiers;
+  }
+
+  static PriceSchedule? _relaySchedule(Map raw, double input, double output) {
+    final active = raw['schedule_active'];
+    if (active is bool && !active) return null;
+    final value = raw['schedule'] ?? raw['price_schedule'];
+    if (value is! Map) return null;
+    if (value['enabled'] is bool && value['enabled'] == false) return null;
+    final normalized = _relayMap(value);
+    final slots = value['slots'];
+    if (slots is List) {
+      normalized['windows'] = [
+        for (final slot in slots)
+          if (slot is Map) ?_relayScheduleWindow(slot, input, output),
+      ];
+    }
+    normalized['timezone'] ??= 'UTC';
+    normalized['otherwise'] ??= value['default_factor'];
+    return PriceSchedule.fromJson(normalized);
+  }
+
+  static double? _relayFactorFor(double base, double? price) =>
+      base > 0 && price != null ? price / base : null;
+
+  static Map<String, Object?>? _relayScheduleWindow(
+    Map raw,
+    double input,
+    double output,
+  ) {
+    final explicitFactor = _relayNumber(raw, ['factor']);
+    final inputFactor = _relayFactorFor(
+      input,
+      _relayNumber(raw, ['price_input', 'price_in']),
+    );
+    final outputFactor = _relayFactorFor(
+      output,
+      _relayNumber(raw, ['price_output', 'price_out']),
+    );
+    if (explicitFactor == null &&
+        inputFactor != null &&
+        outputFactor != null &&
+        (inputFactor - outputFactor).abs() > 1e-9) {
+      return null;
+    }
+    final factor = explicitFactor ?? inputFactor ?? outputFactor;
+    if (factor == null) return null;
+    final days = raw['days'];
+    return {
+      'days': days is List ? days : const <int>[],
+      'from': raw['from'] ?? raw['start'],
+      'to': raw['to'] ?? raw['end'],
+      'factor': factor,
+    };
+  }
+
+  static ModelPrice? _relayPrice(Map raw) {
+    final currency = _text(raw['currency'])?.toUpperCase();
+    if (currency == null) return null;
+    final mode = _text(raw['billing_mode'])?.toLowerCase();
+    final input = _relayNumber(raw, ['price_in', 'input']);
+    final output = _relayNumber(raw, ['price_out', 'output']);
+    final request = _relayNumber(raw, [
+      'request',
+      'price_request',
+      'request_price',
+      'perCall',
+    ]);
+    final isRequest =
+        mode == 'request' ||
+        (mode == null && input == null && output == null && request != null);
+    if (isRequest) {
+      if (request == null) return null;
+      return ModelPrice(
+        input: 0,
+        output: 0,
+        currency: currency,
+        perCall: request,
+      );
+    }
+    if (input == null || output == null) return null;
+    return ModelPrice(
+      input: input,
+      output: output,
+      cacheRead: _relayNumber(raw, ['cache_read', 'price_cache', 'cacheRead']),
+      cacheWrite: _relayNumber(raw, [
+        'cache_write',
+        'price_cache_write',
+        'cacheWrite',
+      ]),
+      cacheWriteLong: _relayNumber(raw, [
+        'cache_write_long',
+        'price_cache_write_long',
+        'cacheWriteLong',
+      ]),
+      currency: currency,
+      tiers: _relayTiers(raw, input, output),
+      schedule: _relaySchedule(raw, input, output),
+    );
   }
 
   /// Each key's price now, as [parseVersions] reads them.

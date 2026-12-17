@@ -74,6 +74,72 @@ void main() {
     );
   });
 
+  testWidgets('streamed file diff reveals code before showing it all', (
+    tester,
+  ) async {
+    final lines = [
+      for (var i = 1; i <= 137; i++)
+        DiffLine(DiffLineType.added, i, 'print("snake line $i");'),
+    ];
+    final item = CodeDiffItem(
+      fileName: 'snake.py',
+      directory: '',
+      lines: lines,
+      streamed: true,
+    );
+    final fullCode = lines.map((line) => line.text).join('\n');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: EditStep(item: item)),
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester.widget<IdeCodeDiff>(find.byType(IdeCodeDiff)).modified,
+      isNot(fullCode),
+    );
+
+    await tester.pump(const Duration(milliseconds: 100));
+    final partial = tester.widget<IdeCodeDiff>(find.byType(IdeCodeDiff));
+    expect(partial.modified, isNotEmpty);
+    expect(fullCode.startsWith(partial.modified), isTrue);
+    expect(partial.modified, isNot(fullCode));
+
+    await tester.pump(const Duration(seconds: 4));
+    expect(
+      tester.widget<IdeCodeDiff>(find.byType(IdeCodeDiff)).modified,
+      fullCode,
+    );
+  });
+
+  testWidgets('streamed file diff respects reduced motion', (tester) async {
+    const item = CodeDiffItem(
+      fileName: 'snake.py',
+      directory: '',
+      lines: [
+        DiffLine(DiffLineType.added, 1, 'print("one")'),
+        DiffLine(DiffLineType.added, 2, 'print("two")'),
+      ],
+      streamed: true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(body: EditStep(item: item)),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      tester.widget<IdeCodeDiff>(find.byType(IdeCodeDiff)).modified,
+      'print("one")\nprint("two")',
+    );
+  });
+
   group('a card taller than it shows', () {
     final item = CodeDiffItem(
       fileName: 'a.dart',

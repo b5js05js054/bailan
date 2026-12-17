@@ -46,22 +46,30 @@ class IdeAgentEdit {
   /// Which text it is held against, anew as part of it is kept (see
   /// [ChangeReview.baseOf]); empty for a file the agent created.
   final String base;
+  bool get isStreaming =>
+      session.isFileStreaming(path) || _review.isWriting(path);
 
   /// The text it is held against.
   Future<String> readBase() =>
       _review.original(path)?.call() ?? Future.value('');
 
   /// Keeps part of it: [base] is what the rest is held against from now.
-  Future<void> keepPart(String base) => _review.keepPart(path, base);
+  Future<void> keepPart(String base) async {
+    if (!isStreaming) await _review.keepPart(path, base);
+  }
 
   /// Looks at the file again, part of the change undone and saved.
   Future<void> settle() => _review.settle([path]);
 
   /// Keeps the whole change to the file.
-  void keepFile() => unawaited(_review.keep([path]));
+  void keepFile() {
+    if (!isStreaming) unawaited(_review.keep([path]));
+  }
 
   /// Puts the whole file back as it was before the agent changed it.
-  void undoFile() => unawaited(_review.undo([path]));
+  void undoFile() {
+    if (!isStreaming) unawaited(_review.undo([path]));
+  }
 
   /// The file after this one (after the last, the first) whose change in
   /// the conversation is still pending, in the order its changes list
@@ -90,6 +98,7 @@ class IdeAgentEdits extends ChangeNotifier {
 
   /// The reviews listened to, by session: one opens after its session.
   final Map<ChatSession, ChangeReview?> _reviews = {};
+  final Map<ChatSession, int> _streamVersions = {};
   bool _disposed = false;
 
   List<ChatSession> get sessions => _sessions;
@@ -99,12 +108,14 @@ class IdeAgentEdits extends ChangeNotifier {
       if (!sessions.contains(session)) {
         session.removeListener(_sessionChanged);
         _reviews.remove(session)?.removeListener(_changed);
+        _streamVersions.remove(session);
       }
     }
     for (final session in sessions) {
       if (!_sessions.contains(session)) {
         session.addListener(_sessionChanged);
         _reviews[session] = session.changeReview?..addListener(_changed);
+        _streamVersions[session] = session.fileStreamingVersion;
       }
     }
     _sessions = List.unmodifiable(sessions);
@@ -125,6 +136,10 @@ class IdeAgentEdits extends ChangeNotifier {
   void _sessionChanged() {
     var changed = false;
     for (final session in _sessions) {
+      if (_streamVersions[session] != session.fileStreamingVersion) {
+        _streamVersions[session] = session.fileStreamingVersion;
+        changed = true;
+      }
       final review = session.changeReview;
       if (identical(review, _reviews[session])) continue;
       _reviews[session]?.removeListener(_changed);
@@ -533,6 +548,7 @@ class IdeAgentDiff {
   /// first, as [undo] saves; shown kept at once, the review taking it in
   /// after.
   Future<void> keep(LineRangeMapping change) async {
+    if (_edit.isStreaming) return;
     final original = diff.model.originalSnapshot;
     if (original == null) return;
     final base = agentHunkKept(change, original, controller.document.snapshot);
@@ -549,6 +565,7 @@ class IdeAgentDiff {
 
   /// Undoes [change] in the text (an undo step of its own), and saves it.
   Future<void> undo(LineRangeMapping change) async {
+    if (_edit.isStreaming) return;
     final original = diff.model.originalSnapshot;
     if (original == null) return;
     final modified = controller.document.snapshot;
@@ -830,19 +847,23 @@ class IdeAgentEditActions extends StatelessWidget {
               const SizedBox(width: 4),
               _TitleAction(
                 label: l10n.agentUndoFile,
-                onTap: () {
-                  edit.undoFile();
-                  hunks.openNext(edit);
-                },
+                onTap: edit.isStreaming
+                    ? null
+                    : () {
+                        edit.undoFile();
+                        hunks.openNext(edit);
+                      },
                 primary: false,
               ),
               const SizedBox(width: 4),
               _TitleAction(
                 label: l10n.agentKeepFile,
-                onTap: () {
-                  edit.keepFile();
-                  hunks.openNext(edit);
-                },
+                onTap: edit.isStreaming
+                    ? null
+                    : () {
+                        edit.keepFile();
+                        hunks.openNext(edit);
+                      },
                 primary: true,
               ),
               Builder(
@@ -850,7 +871,7 @@ class IdeAgentEditActions extends StatelessWidget {
                   icon: Codicons.chevronDown,
                   width: 18,
                   tooltip: l10n.agentMoreActions,
-                  onPressed: () => _showMore(context),
+                  onPressed: edit.isStreaming ? null : () => _showMore(context),
                 ),
               ),
             ],

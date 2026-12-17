@@ -18,6 +18,7 @@ import '../hooks/hooks.dart';
 import '../mcp/mcp_manager.dart';
 import '../permissions/permission_engine.dart';
 import '../tools/agent_tool.dart';
+import '../tools/streamed_file_edits.dart';
 import 'scheduler.dart';
 import 'worktrees.dart';
 import '../tools/file_index.dart';
@@ -254,6 +255,7 @@ class AgentSession {
 
   late final PermissionEngine permissions;
   late final FileCheckpoints checkpoints;
+  late final StreamedFileEdits streamedEdits = StreamedFileEdits(this);
   late final TaskManager tasks;
   late final HookRunner hooks;
   late final McpManager mcp = McpManager(this);
@@ -377,9 +379,9 @@ class AgentSession {
   int goalChecks = 0;
   int goalTokensAtStart = 0;
 
-  /// The session's cost so far, and each model's share of it.
-  double totalCost = 0;
-  final Map<String, Map<String, num>> modelUsage = {};
+  /// A total stays unknown once it includes unpriced usage.
+  double? totalCost = 0;
+  final Map<String, Map<String, num?>> modelUsage = {};
 
   /// The main agent's last request's usage: how full its context is.
   Map<String, Object?>? lastUsage;
@@ -817,12 +819,13 @@ class AgentSession {
   // --- Usage --------------------------------------------------------------------
 
   /// Adds a request's [usage] to the session's cost.
-  double addUsage(String model, Map<String, Object?> usage) {
-    final info = catalog.info(model);
-    final cost = info.cost(usage);
-    totalCost += cost;
+  double? addUsage(String model, Map<String, Object?> usage) {
+    final cost = catalog.info(model).cost(usage);
+    double? addCost(num? previous) =>
+        cost == null || previous == null ? null : cost + previous;
+    totalCost = addCost(totalCost);
     int count(String key) => asInt(usage[key]) ?? 0;
-    final entry = modelUsage[model] ??= {
+    final entry = modelUsage[model] ??= <String, num?>{
       'inputTokens': 0,
       'outputTokens': 0,
       'cacheReadInputTokens': 0,
@@ -840,7 +843,7 @@ class AgentSession {
     entry['webSearchRequests'] =
         entry['webSearchRequests']! +
         (asInt(asMap(usage['server_tool_use'])['web_search_requests']) ?? 0);
-    entry['costUSD'] = entry['costUSD']! + cost;
+    entry['costUSD'] = addCost(entry['costUSD']);
     return cost;
   }
 

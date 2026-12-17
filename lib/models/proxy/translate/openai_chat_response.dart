@@ -13,9 +13,24 @@ class _ToolCallAccumulator {
   String id = '';
   String name = '';
   final StringBuffer arguments = StringBuffer();
+  int previewed = 0;
+  int emitted = 0;
+  String? outputId;
+  _PreviewSource previewSource = _PreviewSource.none;
 
   /// Whether its `content_block_start` went out.
   bool startEmitted = false;
+}
+
+enum _PreviewSource { none, raw, sideband }
+
+/// Preview-only state, kept separate from executable tool-call arguments.
+class _ToolPreviewAccumulator {
+  String id = '';
+  String name = '';
+  final StringBuffer arguments = StringBuffer();
+  int emitted = 0;
+  String? outputId;
 }
 
 /// Text or thinking that came while a tool call's block was open: Claude's
@@ -54,7 +69,10 @@ class OpenAIChatResponseTranslator {
   bool messageDeltaSent = false;
   bool _messageStarted = false;
   bool messageStopSent = false;
+  bool _streamFinalized = false;
   final Map<int, int> _toolBlockIndexes = {};
+  final Map<int, _ToolPreviewAccumulator> _toolPreviews = {};
+  final Set<int> _rejectedToolPreviews = {};
   int _textIndex = -1;
   int _thinkingIndex = -1;
   int _nextIndex = 0;
@@ -72,11 +90,12 @@ class OpenAIChatResponseTranslator {
   List<String> convert(String line) {
     if (failure != null || !line.startsWith('data:')) return const [];
     final data = line.substring(5).trim();
+    if (data == '[DONE]') return _done();
+    if (_streamFinalized) return const [];
     if (!_toolNameMapRead) {
       _toolNameMapRead = true;
       _toolNameMap = toolNameMapFromClaudeRequest(_request);
     }
-    if (data == '[DONE]') return _done();
     final stream = _request.get('stream');
     if (!stream.exists || stream.value == false) {
       return [jsonEncode(_nonStreaming(JsonValue.parse(data)))];
@@ -84,16 +103,23 @@ class OpenAIChatResponseTranslator {
     final chunk = JsonValue.parse(data);
     // A relay can send an error after accepting the SSE request. Do not
     // finalize partial tool calls or turn the following [DONE] into success.
-    if (chunk.get('error').value case final error?) {
+    final upstreamError = chunk.get('error');
+    if (upstreamError.value case final error?) {
       failure = switch (error) {
         {'message': final String message} => message,
         final String message => message,
         _ => 'The model stream failed',
       };
+      final type = upstreamError.get('type').string;
+      final code = upstreamError.get('code').string;
       return [
         sseEvent('error', {
           'type': 'error',
-          'error': {'type': 'api_error', 'message': failure},
+          'error': {
+            'type': type.isEmpty ? 'api_error' : type,
+            if (code.isNotEmpty) 'code': code,
+            'message': failure,
+          },
         }),
       ];
     }
@@ -229,38 +255,150 @@ class OpenAIChatResponseTranslator {
         for (final (arrayIndex, call) in toolCalls.array.indexed) {
           final indexValue = call.get('index');
           final index = indexValue.exists ? indexValue.integer : arrayIndex;
-          final accumulator = accumulators.putIfAbsent(
-            index,
-            _ToolCallAccumulator.new,
-          );
-          // A string, and not empty: a malformed field must not replace a
-          // good id.
+          final accumulator = accumulators[index];
           final id = call.get('id');
-          if (id.isString && id.string.isNotEmpty) accumulator.id = id.string;
+          final incomingId = id.isString && id.string.isNotEmpty
+              ? id.string
+              : null;
           final function = call.get('function');
-          if (function.exists) {
-            // Named until its start went out: some upstreams repeat it, or
-            // send it empty.
-            if (!accumulator.startEmitted) {
-              final name = function.get('name');
-              if (name.isString && name.string.isNotEmpty) {
-                accumulator.name = mapToolName(_toolNameMap, name.string);
+          final rawName = function.get('name');
+          final incomingName = rawName.isString && rawName.string.isNotEmpty
+              ? mapToolName(_toolNameMap, rawName.string)
+              : null;
+
+          if (accumulator != null &&
+              ((incomingId != null &&
+                      accumulator.id.isNotEmpty &&
+                      incomingId != accumulator.id) ||
+                  (incomingName != null &&
+                      accumulator.name.isNotEmpty &&
+                      incomingName != accumulator.name))) {
+            return _identityChanged(results);
+          }
+
+          var preview = _toolPreviews[index];
+          if (preview != null &&
+              ((incomingId != null &&
+                      preview.id.isNotEmpty &&
+                      incomingId != preview.id) ||
+                  (incomingName != null &&
+                      preview.name.isNotEmpty &&
+                      incomingName != preview.name))) {
+            _dropToolPreview(index);
+            preview = null;
+          }
+
+          if (_rejectedToolPreviews.contains(index)) {
+            // Canonical metadata resolves which identity owns this upstream
+            // index. Keep the reserved content block index but discard the
+            // provisional parser before the canonical arguments are read.
+            _toolPreviews.remove(index);
+            _rejectedToolPreviews.remove(index);
+          }
+
+          final current =
+              accumulator ??
+              accumulators.putIfAbsent(index, _ToolCallAccumulator.new);
+
+          if (current.id.isEmpty && incomingId != null) {
+            current.id = incomingId;
+          }
+          if (current.name.isEmpty && incomingName != null) {
+            current.name = incomingName;
+          }
+
+          final rawArguments = function.get('arguments');
+          final pendingPreview = _toolPreviews[index];
+          if (rawArguments.isString && rawArguments.string.isNotEmpty) {
+            if (current.previewSource == _PreviewSource.none) {
+              final sameIdentity =
+                  pendingPreview != null &&
+                  (current.id.isEmpty || pendingPreview.id == current.id) &&
+                  (current.name.isEmpty || pendingPreview.name == current.name);
+              if (sameIdentity && pendingPreview.emitted > 0) {
+                current.previewSource = _PreviewSource.sideband;
+                current.outputId = pendingPreview.outputId;
+              } else {
+                if (pendingPreview != null) _dropToolPreview(index);
+                current.previewSource = _PreviewSource.raw;
               }
             }
-            final args = function.get('arguments');
-            if (args.exists && args.string.isNotEmpty) {
-              accumulator.arguments.write(args.string);
-            }
+            current.arguments.write(rawArguments.string);
           }
-          // On every chunk: some upstreams send the name and the id apart.
-          // Started now only if no other call's block is open.
-          if (!accumulator.startEmitted &&
-              accumulator.name.isNotEmpty &&
-              accumulator.id.isNotEmpty &&
+          _reconcileToolPreview(index, current, results);
+
+          // Start only the canonical call; preview-only rows never enter this
+          // accumulator and cannot be finalized as executable input.
+          if (!current.startEmitted &&
+              current.name.isNotEmpty &&
+              current.id.isNotEmpty &&
               !_blocksStopped &&
               _openToolCall == -1) {
-            _emitToolUseStart(index, accumulator, results);
+            _emitToolUseStart(index, current, results);
           }
+          _emitRawPreview(index, current, results);
+          _emitFileContent(index, current, results);
+        }
+      }
+
+      final toolPreviews = delta.get('tool_call_previews');
+      if (toolPreviews.isArray) {
+        for (final (arrayIndex, call) in toolPreviews.array.indexed) {
+          final indexValue = call.get('index');
+          final index = indexValue.exists ? indexValue.integer : arrayIndex;
+          if (_rejectedToolPreviews.contains(index)) continue;
+          final rawId = call.get('id');
+          final rawName = call.get('function.name');
+          final rawArguments = call.get('function.arguments');
+          if ((rawId.exists && !rawId.isString && !rawId.isNull) ||
+              (rawName.exists && !rawName.isString && !rawName.isNull) ||
+              !rawArguments.isString ||
+              rawArguments.string.isEmpty) {
+            continue;
+          }
+
+          final canonical = _toolCalls?[index];
+          final incomingId = rawId.isString && rawId.string.isNotEmpty
+              ? rawId.string
+              : null;
+          final incomingName = rawName.isString && rawName.string.isNotEmpty
+              ? mapToolName(_toolNameMap, rawName.string)
+              : null;
+          if (canonical != null &&
+              ((incomingId != null &&
+                      canonical.id.isNotEmpty &&
+                      incomingId != canonical.id) ||
+                  (incomingName != null &&
+                      canonical.name.isNotEmpty &&
+                      incomingName != canonical.name))) {
+            _dropToolPreview(index);
+            continue;
+          }
+          if (canonical?.previewSource == _PreviewSource.raw) continue;
+
+          var preview = _toolPreviews[index];
+          if (preview != null &&
+              ((incomingId != null &&
+                      preview.id.isNotEmpty &&
+                      incomingId != preview.id) ||
+                  (incomingName != null &&
+                      preview.name.isNotEmpty &&
+                      incomingName != preview.name))) {
+            _dropToolPreview(index);
+            continue;
+          }
+          preview ??= _toolPreviews.putIfAbsent(
+            index,
+            _ToolPreviewAccumulator.new,
+          );
+          if (preview.id.isEmpty && incomingId != null) {
+            preview.id = incomingId;
+          }
+          if (preview.name.isEmpty && incomingName != null) {
+            preview.name = incomingName;
+          }
+          preview.arguments.write(rawArguments.string);
+          _reconcileToolPreview(index, canonical, results);
         }
       }
     }
@@ -316,10 +454,88 @@ class OpenAIChatResponseTranslator {
 
   List<String> _done() {
     final results = <String>[];
+    if (_streamFinalized) return results;
     _finalizeBlocks(results);
+    _toolPreviews.clear();
+    _streamFinalized = true;
     if (!messageDeltaSent) _emitMessageDelta(results);
     _emitMessageStop(results);
     return results;
+  }
+
+  void _dropToolPreview(int toolIndex) {
+    _toolPreviews.remove(toolIndex);
+    _rejectedToolPreviews.add(toolIndex);
+  }
+
+  void _reconcileToolPreview(
+    int toolIndex,
+    _ToolCallAccumulator? canonical,
+    List<String> results,
+  ) {
+    final preview = _toolPreviews[toolIndex];
+    if (preview == null) return;
+    if (canonical?.previewSource == _PreviewSource.raw) {
+      _dropToolPreview(toolIndex);
+      return;
+    }
+    if (canonical != null) {
+      if ((canonical.id.isNotEmpty &&
+              preview.id.isNotEmpty &&
+              canonical.id != preview.id) ||
+          (canonical.name.isNotEmpty &&
+              preview.name.isNotEmpty &&
+              canonical.name != preview.name)) {
+        _dropToolPreview(toolIndex);
+        return;
+      }
+      if (preview.id.isEmpty && canonical.id.isNotEmpty) {
+        preview.id = canonical.id;
+      }
+      if (preview.name.isEmpty && canonical.name.isNotEmpty) {
+        preview.name = canonical.name;
+      }
+    }
+    if (preview.id.isEmpty || preview.name.isEmpty) return;
+    if (canonical != null && canonical.previewSource == _PreviewSource.none) {
+      canonical.previewSource = _PreviewSource.sideband;
+    }
+    if (canonical?.previewSource == _PreviewSource.sideband) {
+      final current = canonical!;
+      preview.outputId ??= _toolUseId(current);
+      current.outputId = preview.outputId;
+    }
+    _emitPendingSidebandPreview(toolIndex, preview, results);
+  }
+
+  void _emitPendingSidebandPreview(
+    int toolIndex,
+    _ToolPreviewAccumulator preview,
+    List<String> results,
+  ) {
+    final full = preview.arguments.toString();
+    if (preview.emitted >= full.length) return;
+    final fragment = full.substring(preview.emitted);
+    preview.emitted = full.length;
+    _emitToolPreview(
+      toolIndex,
+      preview.id,
+      preview.name,
+      () => preview.outputId ??= sanitizeClaudeToolId(preview.id),
+      fragment,
+      results,
+    );
+  }
+
+  List<String> _identityChanged(List<String> results) {
+    failure = 'Tool call identity changed during streaming';
+    return [
+      ...results,
+      sseEvent('error', {
+        'type': 'error',
+        'error': {'type': 'api_error', 'message': failure},
+      }),
+    ];
   }
 
   void _buffer(String type, String text) {
@@ -358,6 +574,54 @@ class OpenAIChatResponseTranslator {
     messageStopSent = true;
   }
 
+  String _toolUseId(_ToolCallAccumulator accumulator) =>
+      accumulator.outputId ??= sanitizeClaudeToolId(accumulator.id);
+
+  void _emitRawPreview(
+    int toolIndex,
+    _ToolCallAccumulator accumulator,
+    List<String> results,
+  ) {
+    if (accumulator.name.isEmpty ||
+        accumulator.id.isEmpty ||
+        accumulator.previewSource == _PreviewSource.sideband) {
+      return;
+    }
+    final raw = accumulator.arguments.toString();
+    if (raw.length == accumulator.previewed) return;
+    final fragment = raw.substring(accumulator.previewed);
+    accumulator.previewed = raw.length;
+    accumulator.previewSource = _PreviewSource.raw;
+    _emitToolPreview(
+      toolIndex,
+      accumulator.id,
+      accumulator.name,
+      () => _toolUseId(accumulator),
+      fragment,
+      results,
+    );
+  }
+
+  void _emitToolPreview(
+    int toolIndex,
+    String id,
+    String name,
+    String Function() outputId,
+    String fragment,
+    List<String> results,
+  ) {
+    if (fragment.isEmpty || _blocksStopped || _streamFinalized) return;
+    results.add(
+      sseEvent('tool_input_preview', {
+        'type': 'tool_input_preview',
+        'index': _toolBlockIndex(toolIndex),
+        'tool_use_id': outputId(),
+        'name': name,
+        'partial_json': fragment,
+      }),
+    );
+  }
+
   void _emitToolUseStart(
     int toolIndex,
     _ToolCallAccumulator accumulator,
@@ -371,7 +635,7 @@ class OpenAIChatResponseTranslator {
         'index': _toolBlockIndex(toolIndex),
         'content_block': {
           'type': 'tool_use',
-          'id': sanitizeClaudeToolId(accumulator.id),
+          'id': _toolUseId(accumulator),
           'name': accumulator.name,
           'input': <String, Object?>{},
         },
@@ -380,6 +644,33 @@ class OpenAIChatResponseTranslator {
     accumulator.startEmitted = true;
     sawToolCall = true;
     _openToolCall = toolIndex;
+  }
+
+  // Only the prepared edit protocol permits effects before the response ends.
+  // Never execute the tolerant preview side channel or repair its JSON.
+  void _emitFileContent(
+    int toolIndex,
+    _ToolCallAccumulator accumulator,
+    List<String> results,
+  ) {
+    if (accumulator.name != 'StreamFileContent' ||
+        !accumulator.startEmitted ||
+        _openToolCall != toolIndex) {
+      return;
+    }
+    final raw = accumulator.arguments.toString();
+    if (raw.length <= accumulator.emitted) return;
+    results.add(
+      sseEvent('content_block_delta', {
+        'type': 'content_block_delta',
+        'index': _toolBlockIndex(toolIndex),
+        'delta': {
+          'type': 'input_json_delta',
+          'partial_json': raw.substring(accumulator.emitted),
+        },
+      }),
+    );
+    accumulator.emitted = raw.length;
   }
 
   /// Starts a call that never started mid-stream. A call some upstreams
@@ -410,8 +701,10 @@ class OpenAIChatResponseTranslator {
       return;
     }
     final index = _toolBlockIndex(toolIndex);
-    // All its arguments in one delta.
-    if (accumulator.arguments.isNotEmpty) {
+    // Prepared content has already streamed verbatim and must not be replayed.
+    if (accumulator.name == 'StreamFileContent') {
+      _emitFileContent(toolIndex, accumulator, results);
+    } else if (accumulator.arguments.isNotEmpty) {
       results.add(
         sseEvent('content_block_delta', {
           'type': 'content_block_delta',

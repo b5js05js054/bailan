@@ -56,8 +56,9 @@ class ModelInfo {
 
   bool get supportsEffort => effortLevels.isNotEmpty;
 
-  /// The cost of [usage] (an API usage object), in dollars.
-  double cost(Map<String, Object?> usage) {
+  /// The cost of [usage] in dollars, or null for an unknown model.
+  double? cost(Map<String, Object?> usage) {
+    if (!known) return null;
     int count(String key) => (usage[key] as num?)?.toInt() ?? 0;
     final input = count('input_tokens');
     final written = count('cache_creation_input_tokens');

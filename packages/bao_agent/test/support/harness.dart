@@ -36,6 +36,7 @@ class Harness {
     String? systemPrompt,
     String? coreSystemPrompt,
     String? appendSystemPrompt,
+    ModelClient? client,
   }) async {
     final root =
         from?.root ??
@@ -82,7 +83,7 @@ class Harness {
         configDir: config,
       ),
       send: harness._receive,
-      clientFactory: (_) => fake,
+      clientFactory: (_) => client ?? fake,
     );
     return harness;
   }

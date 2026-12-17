@@ -11,6 +11,7 @@ import '../kernel/kernel_types.dart';
 import '../kernel/prompt_suggestions.dart';
 import '../kernel/transcript.dart';
 import '../platform/native_path.dart';
+import '../platform/unsaved_files.dart';
 import '../remote/remote_location.dart';
 import '../swarm/swarm_model.dart';
 import 'auto_keep_changes_setting.dart';
@@ -241,6 +242,51 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// The review of the changes, while it opens; null when there is none.
   Future<ChangeReview?>? _reviewOpening;
   ChangeReview? _review;
+  final Map<String, FileEditStreaming> _streamingFiles = {};
+  final Map<String, Timer> _streamReviewTimers = {};
+  final Map<String, FileEditStreaming> _streamReviewPending = {};
+  int _fileStreamingVersion = 0;
+  int get fileStreamingVersion => _fileStreamingVersion;
+  bool isFileStreaming(String path) => _streamingFiles.values.any(
+    (active) => p.equals(_absolute(active.path), _absolute(path)),
+  );
+
+  void _streamReview(FileEditStreaming event) {
+    final path = event.path;
+    if (event.active) {
+      _streamingFiles[event.editId] = event;
+    } else {
+      _streamingFiles.remove(event.editId);
+    }
+    _fileStreamingVersion++;
+    if (event.previewOnly && event.active) return;
+    _streamReviewPending[path] = event;
+    if (!event.active || event.phase == 'begin') {
+      _streamReviewTimers.remove(path)?.cancel();
+      unawaited(_flushStreamReview(path));
+    } else {
+      _streamReviewTimers[path] ??= Timer(
+        const Duration(milliseconds: 100),
+        () {
+          _streamReviewTimers.remove(path);
+          unawaited(_flushStreamReview(path));
+        },
+      );
+    }
+  }
+
+  Future<void> _flushStreamReview(String path) async {
+    final event = _streamReviewPending.remove(path);
+    if (event == null || _disposed) return;
+    final review = await _startReview();
+    if (_disposed) return;
+    await review?.streamed(
+      path,
+      phase: event.phase,
+      original: event.original,
+      turn: _editTurn,
+    );
+  }
 
   /// The review, while it holds: null before it opened, or once it failed
   /// (the changes are then those the kernel reported).
@@ -279,6 +325,29 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   }
 
   void _reviewEvent(KernelEvent event) {
+    if (event is FileEditStreaming) {
+      _streamReview(event);
+      return;
+    }
+    if (event is TurnEnded && _streamingFiles.isNotEmpty) {
+      final unfinished = _streamingFiles.values.toList();
+      _streamingFiles.clear();
+      _fileStreamingVersion++;
+      for (final edit in unfinished) {
+        // Permission and body hooks can buffer a prepared edit without
+        // writing it. Those previews never opened a review entry.
+        if (edit.previewOnly) continue;
+        _streamReviewTimers.remove(edit.path)?.cancel();
+        _streamReviewPending[edit.path] = FileEditStreaming(
+          event.seq,
+          editId: edit.editId,
+          path: edit.path,
+          phase: 'abort',
+          original: edit.original,
+        );
+        unawaited(_flushStreamReview(edit.path));
+      }
+    }
     final review = _review;
     if (review == null) return;
     review.session = sessionId;
@@ -1117,6 +1186,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   }
 
   void keepAllChanges() {
+    if (_streamingFiles.isNotEmpty) return;
     _keptSeq = _transcript.lastSeq;
     _keptPaths.clear();
     if (_activeReview case final review?) unawaited(review.keepAll());
@@ -1133,6 +1203,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Keeps the changes to [changes]' files: they are no longer listed.
   void keepChanges(List<FileChange> changes) {
+    changes = changes.where((change) => !isFileStreaming(change.path)).toList();
     if (_activeReview case final review?) {
       unawaited(review.keep([for (final change in changes) change.path]));
       return;
@@ -1146,6 +1217,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Puts the pending changes back; null when there is no way to.
   VoidCallback? get undoAllChanges {
+    if (_streamingFiles.isNotEmpty) return null;
     if (_activeReview case final review?) {
       if (!review.changes.any((change) => change.tracked)) return null;
       return () => unawaited(review.undoAll());
@@ -1528,6 +1600,11 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   @override
   void dispose() {
     _disposed = true;
+    for (final timer in _streamReviewTimers.values) {
+      timer.cancel();
+    }
+    _streamReviewTimers.clear();
+    _streamReviewPending.clear();
     draft.removeListener(_draftChanged);
     AutoKeepChangesSetting.changes?.removeListener(_autoKeepChanged);
     _quietTimer?.cancel();
@@ -1555,8 +1632,18 @@ class _ReviewWatch implements EditWatch {
 
   @override
   Future<void> beforeEdit(String path) async {
+    await beforeStreamEdit(path);
     final turn = session._editTurn;
     return (await _review())?.before(path, turn: turn);
+  }
+
+  @override
+  Future<void> beforeStreamEdit(String path) async {
+    if (UnsavedFiles.contains(session._absolute(path))) {
+      throw StateError(
+        'Save or discard unsaved editor changes before editing $path.',
+      );
+    }
   }
 
   @override

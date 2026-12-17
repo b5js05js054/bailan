@@ -68,6 +68,9 @@ class FlutterWindow : public ViewWindow {
   // The channel build's login window (see login_window.h).
   std::unique_ptr<LoginWindow> login_window_;
 
+  // Generated video previews: separate from account sign-in.
+  std::unique_ptr<LoginWindow> video_preview_;
+
   // Where Flutter says the logs go (see log_folder.h).
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> logs_;
 

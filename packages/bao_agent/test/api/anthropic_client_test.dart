@@ -178,6 +178,39 @@ void main() {
     expect(api.headers, hasLength(1));
   });
 
+  test('a session turn limit is not retried as a transient API error', () async {
+    api.troubles.add(const HttpTrouble(
+      400,
+      type: 'api_error',
+      message: 'This conversation has reached 100 model turns.',
+      code: 'session_turn_limit_exceeded',
+    ));
+    final error = await client(maxRetries: 10)
+        .stream(request)
+        .drain<void>()
+        .then<ApiError?>((_) => null, onError: (Object e) => e as ApiError);
+    expect(error!.code, 'session_turn_limit_exceeded');
+    expect(error.sessionTurnLimit, isTrue);
+    expect(error.retryable, isFalse);
+    expect(api.headers, hasLength(1));
+  });
+
+  test('a streaming session turn limit stays terminal', () async {
+    api.troubles.add(const StreamTrouble(
+      'api_error',
+      message: 'This conversation has reached 100 model turns.',
+      code: 'session_turn_limit_exceeded',
+    ));
+    final error = await client(maxRetries: 10)
+        .stream(request)
+        .drain<void>()
+        .then<ApiError?>((_) => null, onError: (Object e) => e as ApiError);
+    expect(error!.code, 'session_turn_limit_exceeded');
+    expect(error.sessionTurnLimit, isTrue);
+    expect(error.retryable, isFalse);
+    expect(api.headers, hasLength(1));
+  });
+
   test(
     'x-should-retry: false is heeded; a refused key is said to be one',
     () async {

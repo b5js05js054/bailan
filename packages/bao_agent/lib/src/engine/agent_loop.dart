@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../api/message_accumulator.dart';
 import '../api/model_catalog.dart';
@@ -9,6 +10,7 @@ import '../permissions/decision.dart';
 import '../prompts/system_prompt.dart';
 import '../prompts/task_prompts.dart';
 import '../tools/mcp_tools.dart';
+import '../tools/streamed_file_edits.dart';
 import '../tools/tool.dart';
 import '../util/cancel.dart';
 import '../util/ids.dart';
@@ -170,8 +172,21 @@ class AgentLoop {
 
   /// Runs the agent until it ends its turn.
   Future<LoopResult> runTurn(CancelToken cancel) async {
+    try {
+      return await _runTurn(cancel);
+    } finally {
+      await session.streamedEdits.abortRun(run, 'turn_ended');
+    }
+  }
+
+  Future<LoopResult> _runTurn(CancelToken cancel) async {
     var stopHookActive = false;
     var compactedForLength = false;
+    // A provider turn limit is terminal for the current upstream conversation,
+    // but a single best-effort summary may still let the session continue.
+    // Keep this separate from prompt-length compaction so one run cannot loop
+    // through summaries indefinitely.
+    var compactedForTurnLimit = false;
     _endsTurn = false;
     while (true) {
       if (cancel.isCancelled) return _interrupted(during: false);
@@ -202,6 +217,21 @@ class AgentLoop {
             }
           } on Cancelled {
             return _interrupted(during: false);
+          } on ApiError catch (compactError) {
+            return _failed(_describe(compactError));
+          }
+        }
+        if (error.sessionTurnLimit && isMain && !compactedForTurnLimit) {
+          compactedForTurnLimit = true;
+          try {
+            if (await Compaction(session)
+                .compact(store, trigger: 'auto', cancel: cancel)) {
+              continue;
+            }
+          } on Cancelled {
+            return _interrupted(during: false);
+          } on ApiError catch (compactError) {
+            return _failed(_describe(compactError));
           }
         }
         return _failed(_describe(error));
@@ -300,7 +330,12 @@ class AgentLoop {
             'cache_control': {'type': 'ephemeral'},
         },
     ];
-    final toolList = tools.toApi(session);
+    final preparingFile = session.streamedEdits.hasPending(run);
+    final toolList = [
+      for (final tool in tools.tools)
+        if (!preparingFile || tool is StreamFileContentTool)
+          tool.toApi(session),
+    ];
     if (cache && !inline && toolList.isNotEmpty) {
       toolList[toolList.length - 1] = {
         ...toolList.last,
@@ -314,6 +349,8 @@ class AgentLoop {
       'messages': conversation,
       'system': systemBlocks,
       if (toolList.isNotEmpty) 'tools': toolList,
+      if (preparingFile && toolList.isNotEmpty)
+        'tool_choice': {'type': 'auto', 'disable_parallel_tool_use': true},
       'max_tokens': maxTokens,
       ...settings,
     };
@@ -640,10 +677,105 @@ class AgentLoop {
 
   Future<_Answer> _stream(ModelRequest request, CancelToken cancel) async {
     if (isMain) session.emitSystem('status', {'status': 'requesting'});
-    final started = DateTime.now();
     var accumulator = MessageAccumulator();
+    var counted = false;
+    var started = DateTime.now();
+    final initialLastText = _lastText;
     final written = <String>[];
-    final blocks = <Map<String, Object?>>[];
+    final committedIndices = <int>{};
+    final finished = <int, FinishedBlock>{};
+    final toolIndices = <int>{};
+    final previewIndices = <int>{};
+    final fileStreams = <int, String>{};
+
+    Future<void> abortFileStreams(String reason) async {
+      for (final id in fileStreams.values) {
+        await session.streamedEdits.abort(id, reason);
+      }
+      fileStreams.clear();
+    }
+
+    void countUsage() {
+      if (counted) return;
+      counted = true;
+      _countUsage(accumulator, started);
+      if (isMain && accumulator.started) {
+        session.lastUsage = {...accumulator.usage};
+        session.requested = true;
+      }
+    }
+
+    void emitStreamEvent(Map<String, Object?> event, {int? abandonFrom}) {
+      if (!isMain) return;
+      _emit({
+        'type': 'stream_event',
+        'event': event,
+        if (abandonFrom != null)
+          'abandoned_blocks': {
+            'api_message_id': accumulator.id,
+            'from_block_index': abandonFrom,
+          },
+        'parent_tool_use_id': null,
+        'uuid': newUuid(),
+      });
+    }
+
+    void commitBeforeTool(int toolIndex) {
+      for (final index in finished.keys.toList()..sort()) {
+        if (index >= toolIndex || committedIndices.contains(index)) continue;
+        final block = finished[index]!.block;
+        if (block['type'] == 'tool_use') continue;
+        written.add(_keepBlock(accumulator, block));
+        committedIndices.add(index);
+        if (block['type'] == 'text') {
+          final text = '${block['text'] ?? ''}'.trim();
+          if (text.isNotEmpty) _lastText = text;
+        }
+      }
+    }
+
+    void keepSafeBlocks() {
+      for (final index in finished.keys.toList()..sort()) {
+        if (committedIndices.contains(index)) continue;
+        final block = finished[index]!.block;
+        if (block['type'] == 'tool_use') continue;
+        written.add(_keepBlock(accumulator, block));
+        committedIndices.add(index);
+        if (block['type'] == 'text') {
+          final text = '${block['text'] ?? ''}'.trim();
+          if (text.isNotEmpty) _lastText = text;
+        }
+      }
+    }
+
+    void rewindAttempt() {
+      for (final uuid in written) {
+        if (store[uuid] case final entry?) {
+          _emit({'type': 'tombstone', 'message': entry});
+        }
+      }
+      if (written.isNotEmpty) store.rewindTo(written.first);
+      written.clear();
+      committedIndices.clear();
+      finished.clear();
+      toolIndices.clear();
+      previewIndices.clear();
+      accumulator = MessageAccumulator();
+      counted = false;
+      started = DateTime.now();
+      _lastText = initialLastText;
+    }
+
+    void abandon({int? from}) =>
+        emitStreamEvent(const {'type': 'message_stop'}, abandonFrom: from);
+
+    int? firstPendingIndex({bool includeOpenBlocks = false}) {
+      final indexes = <int>[...toolIndices, ...previewIndices];
+      if (includeOpenBlocks) indexes.addAll(accumulator.openBlocks);
+      if (indexes.isEmpty) return null;
+      return indexes.reduce((a, b) => a < b ? a : b);
+    }
+
     try {
       await for (final event in session.client.stream(
         request,
@@ -657,41 +789,175 @@ class AgentLoop {
         }),
       )) {
         if (event['type'] == 'stream_restart') {
-          // What was kept of the answer cut off is gone with it.
-          if (written.isNotEmpty) store.rewindTo(written.first);
-          written.clear();
-          blocks.clear();
-          accumulator = MessageAccumulator();
+          await abortFileStreams('stream_restart');
+          countUsage();
+          // A restart invalidates this message, not only its tool blocks.
+          if (accumulator.started) abandon(from: 0);
+          rewindAttempt();
           continue;
         }
-        if (isMain) {
-          _emit({
-            'type': 'stream_event',
-            'event': event,
-            'parent_tool_use_id': null,
-            'uuid': newUuid(),
-          });
+        cancel.check();
+        if (accumulator.stopped) {
+          throw const ApiError(
+            'The streamed answer continued after message_stop.',
+          );
         }
-        final finished = accumulator.add(event);
-        if (finished != null) {
-          blocks.add(finished.block);
-          written.add(_keepBlock(accumulator, finished.block));
+        if (event['type'] == 'message_start' && accumulator.started) {
+          throw const ApiError(
+            'The streamed answer started another message without restarting.',
+          );
         }
+        if (event['type'] == 'error') {
+          final error = asMap(event['error']);
+          throw ApiError(
+            asString(error['message']) ?? 'The streamed answer failed.',
+            type: asString(error['type']),
+          );
+        }
+        if (event['type'] == 'tool_input_preview') {
+          if (asInt(event['index']) case final index?) {
+            previewIndices.add(index);
+          }
+        }
+        if (event['type'] == 'content_block_start') {
+          final index = asInt(event['index']);
+          final block = asMap(event['content_block']);
+          if (index != null && block['type'] == 'tool_use') {
+            if (fileStreams.isNotEmpty ||
+                (tools.find('${block['name']}') is StreamFileContentTool &&
+                    toolIndices.isNotEmpty)) {
+              throw const ToolFailure(
+                'StreamFileContent must be the only tool call in its response.',
+              );
+            }
+            toolIndices.add(index);
+            previewIndices.remove(index);
+            if (tools.find('${block['name']}') is StreamFileContentTool) {
+              final id = '${block['id']}';
+              fileStreams[index] = id;
+              await session.streamedEdits.open(
+                ToolContext(
+                  session: session,
+                  run: run,
+                  toolUseId: id,
+                  cancel: cancel,
+                ),
+              );
+              final input = asMap(block['input']);
+              if (input.isNotEmpty) {
+                await session.streamedEdits.add(id, jsonEncode(input));
+              }
+            }
+          }
+        }
+        if (event['type'] == 'content_block_delta') {
+          final id = fileStreams[asInt(event['index'])];
+          final delta = asMap(event['delta']);
+          if (id != null && delta['type'] == 'input_json_delta') {
+            await session.streamedEdits.add(
+              id,
+              '${delta['partial_json'] ?? ''}',
+            );
+          }
+        }
+        final completed = accumulator.add(event);
+        if (completed != null) {
+          finished[completed.index] = completed;
+          if (completed.type == 'tool_use') {
+            toolIndices.add(completed.index);
+            previewIndices.remove(completed.index);
+            commitBeforeTool(completed.index);
+          } else if (toolIndices.isEmpty) {
+            // Keep the common text-only path streaming into the transcript.
+            written.add(_keepBlock(accumulator, completed.block));
+            committedIndices.add(completed.index);
+            if (completed.type == 'text') {
+              final text = '${completed.block['text'] ?? ''}'.trim();
+              if (text.isNotEmpty) _lastText = text;
+            }
+          }
+        }
+        // message_stop is withheld until the full message boundary and any
+        // proposed tool calls have been checked below.
+        if (event['type'] != 'message_stop') emitStreamEvent(event);
       }
+      cancel.check();
     } on Cancelled {
-      _countUsage(accumulator, started);
+      await abortFileStreams('cancelled');
+      countUsage();
+      keepSafeBlocks();
+      if (accumulator.started) {
+        abandon(from: firstPendingIndex(includeOpenBlocks: true));
+      }
+      rethrow;
+    } on Object catch (error) {
+      await abortFileStreams('stream_failed');
+      countUsage();
+      keepSafeBlocks();
+      if (accumulator.started) {
+        abandon(from: firstPendingIndex(includeOpenBlocks: true));
+      }
+      if (error is ToolFailure) throw ApiError(error.message);
       rethrow;
     }
-    _countUsage(accumulator, started);
-    if (isMain) {
-      session.lastUsage = {...accumulator.usage};
-      session.requested = true;
+
+    countUsage();
+    final validBoundary =
+        accumulator.started &&
+        accumulator.stopped &&
+        accumulator.openBlocks.isEmpty;
+    if (!validBoundary) {
+      await abortFileStreams('incomplete_response');
+      keepSafeBlocks();
+      if (accumulator.started) {
+        abandon(from: firstPendingIndex(includeOpenBlocks: true));
+      }
+      throw const ApiError('The streamed answer was incomplete.');
     }
-    for (final block in blocks) {
+
+    final blocksByIndex = finished.keys.toList()..sort();
+    final hasToolCalls = toolIndices.isNotEmpty;
+    final executableTools =
+        !hasToolCalls || accumulator.stopReason == 'tool_use';
+    final invalidToolInput = finished.entries.any(
+      (entry) => entry.value.type == 'tool_use' && entry.value.invalidInput,
+    );
+    final unmatchedPreviews = previewIndices
+      ..removeWhere(
+        (index) => finished[index]?.type == 'tool_use' && executableTools,
+      );
+    final shouldAbandon =
+        invalidToolInput ||
+        (hasToolCalls && !executableTools) ||
+        unmatchedPreviews.isNotEmpty;
+    if (invalidToolInput) {
+      await abortFileStreams('invalid_input');
+      keepSafeBlocks();
+      abandon(from: firstPendingIndex());
+      throw const ApiError('A tool call had incomplete or invalid JSON input.');
+    }
+
+    final blocks = <Map<String, Object?>>[];
+    for (final index in blocksByIndex) {
+      final finishedBlock = finished[index]!;
+      if (!executableTools && finishedBlock.type == 'tool_use') continue;
+      final block = finishedBlock.block;
+      blocks.add(block);
+      if (!committedIndices.contains(index)) {
+        written.add(_keepBlock(accumulator, block));
+        committedIndices.add(index);
+      }
       if (block['type'] == 'text') {
         final text = '${block['text'] ?? ''}'.trim();
         if (text.isNotEmpty) _lastText = text;
       }
+    }
+
+    if (shouldAbandon) {
+      await abortFileStreams('invalid_tool_response');
+      abandon(from: firstPendingIndex());
+    } else {
+      emitStreamEvent(const {'type': 'message_stop'});
     }
     return _Answer(blocks, accumulator.stopReason, accumulator.usage);
   }
@@ -1038,12 +1304,59 @@ class AgentLoop {
             '<tool_use_error>$invalid</tool_use_error>',
           );
         } else {
-          final verdict = await _authorize(tool, input, context);
+          var verdict = await _authorize(tool, input, context);
+          ({Tool tool, Map<String, Object?> input})? legacy;
+          if (tool is StreamFileContentTool && verdict is PermissionAllow) {
+            final approved = verdict.updatedInput ?? input;
+            if (jsonEncode(approved) != jsonEncode(input)) {
+              verdict = const PermissionDeny(
+                'A hook changed the prepared content. Prepare the edit again.',
+                reasonType: 'hook',
+              );
+            } else {
+              legacy = session.streamedEdits.legacyCall(input, context);
+              if (legacy != null) {
+                final legacyPermissionHook = session.hooks.hooks.any(
+                  (hook) =>
+                      hook.event == HookEvent.permissionRequest &&
+                      hook.matches(legacy!.tool.name),
+                );
+                verdict = await _authorize(
+                  legacy.tool,
+                  legacy.input,
+                  context,
+                  preapproved: legacyPermissionHook
+                      ? null
+                      : const PermissionAllow(reason: 'preparedEdit'),
+                );
+                if (verdict is PermissionAllow) {
+                  if (jsonEncode(verdict.updatedInput ?? legacy.input) !=
+                      jsonEncode(legacy.input)) {
+                    verdict = const PermissionDeny(
+                      'A hook changed the prepared target or content. Prepare the edit again.',
+                      reasonType: 'hook',
+                    );
+                  } else {
+                    verdict = PermissionAllow(updatedInput: input);
+                  }
+                }
+              }
+            }
+          }
           switch (verdict) {
             case PermissionAllow(:final updatedInput):
               input = updatedInput ?? input;
               call.input = input;
               output = await _execute(tool, input, context);
+              if (legacy != null) {
+                output = await _postTool(
+                  legacy.tool,
+                  legacy.input,
+                  context,
+                  output,
+                  0,
+                );
+              }
             case PermissionDeny(:final message, :final interrupt):
               denials.add({
                 'tool_name': tool.name,
@@ -1084,6 +1397,10 @@ class AgentLoop {
       return false;
     }
     call.done = true;
+    if (tool is StreamFileContentTool && output.isError) {
+      await session.streamedEdits.abort(call.id, output.text);
+      await session.streamedEdits.abortRun(run, output.text);
+    }
     _appendResult(call, output);
     return stop;
   }
@@ -1104,6 +1421,16 @@ class AgentLoop {
     } on Object catch (error) {
       output = ToolOutput.error('Error: $error');
     }
+    return _postTool(tool, input, context, output, took.elapsedMilliseconds);
+  }
+
+  Future<ToolOutput> _postTool(
+    Tool tool,
+    Map<String, Object?> input,
+    ToolContext context,
+    ToolOutput output,
+    int durationMs,
+  ) async {
     final event = output.isError
         ? HookEvent.postToolUseFailure
         : HookEvent.postToolUse;
@@ -1120,7 +1447,7 @@ class AgentLoop {
             'error': output.text,
             'is_interrupt': context.cancel.isCancelled,
           },
-          'duration_ms': took.elapsedMilliseconds,
+          'duration_ms': durationMs,
           'mcp_server': ?_mcpServer(tool),
         },
         query: tool.name,
@@ -1175,8 +1502,9 @@ class AgentLoop {
   Future<PermissionDecision> _authorize(
     Tool tool,
     Map<String, Object?> input,
-    ToolContext context,
-  ) async {
+    ToolContext context, {
+    PermissionDecision? preapproved,
+  }) async {
     var current = input;
     PermissionDecision? decided;
     if (session.hooks.has(HookEvent.preToolUse)) {
@@ -1219,7 +1547,9 @@ class AgentLoop {
       }
     }
     final decision =
-        decided ?? await session.permissions.check(tool, current, context);
+        decided ??
+        preapproved ??
+        await session.permissions.check(tool, current, context);
     switch (decision) {
       case PermissionAllow(:final updatedInput, :final reason):
         return PermissionAllow(

@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:path/path.dart' as p;
 
 import '../../icons/site_icons.dart';
 import '../../l10n/l10n.dart';
@@ -13,6 +16,7 @@ import '../side_panel/file_link.dart';
 import '../side_panel/file_link_menu.dart';
 import '../side_panel/file_open.dart';
 import '../todo_board.dart' show isTodoResolved;
+import 'code_citation.dart';
 import 'content_image.dart';
 import 'hover_builder.dart';
 import 'step_header.dart';
@@ -26,6 +30,76 @@ export 'todo_step_icons.dart'
         TodoProgressRing,
         TodoStepLeading,
         todoInitial;
+
+/// Smooths network-sized chunks for display only. Filesystem writes never
+/// wait for this animation.
+class _StreamingCode extends StatefulWidget {
+  const _StreamingCode({required this.code, this.language});
+  final String code;
+  final String? language;
+  @override
+  State<_StreamingCode> createState() => _StreamingCodeState();
+}
+
+class _StreamingCodeState extends State<_StreamingCode> {
+  static const _revealFrame = Duration(milliseconds: 16);
+  static const _charactersPerFrame = 20;
+
+  String _shown = '';
+  Timer? _timer;
+  bool _disabled = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disabled = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(_StreamingCode oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _update();
+  }
+
+  void _update() {
+    if (_disabled || !widget.code.startsWith(_shown)) {
+      _timer?.cancel();
+      _timer = null;
+      _shown = widget.code;
+      return;
+    }
+    if (_shown == widget.code || _timer != null) return;
+    _timer = Timer.periodic(_revealFrame, (timer) {
+      final code = widget.code;
+      // Use the timer's elapsed frame count so a delayed UI frame catches up
+      // at the same display rate instead of revealing only one chunk.
+      var length = math
+          .min(code.length, timer.tick * _charactersPerFrame)
+          .toInt();
+      if (length < code.length &&
+          length > 0 &&
+          code.codeUnitAt(length - 1) >= 0xd800 &&
+          code.codeUnitAt(length - 1) <= 0xdbff) {
+        length++;
+      }
+      setState(() => _shown = code.substring(0, length));
+      if (length == code.length) {
+        timer.cancel();
+        _timer = null;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      MarkdownCodeBlock(code: _shown, language: widget.language);
+}
 
 /// A message to another agent's icon (Remix Icon's speak-ai-line).
 const speakIcon = 'assets/icons/speak-ai-line.svg';
@@ -62,6 +136,7 @@ class ToolCallRow extends StatelessWidget {
     this.input = const {},
     this.status = ToolStatus.succeeded,
     this.output,
+    this.previewCode,
     this.images = const [],
     this.imageFiles = const [],
     this.expanded = false,
@@ -84,6 +159,9 @@ class ToolCallRow extends StatelessWidget {
   final Map<String, Object?> input;
   final ToolStatus status;
   final String? output;
+
+  /// Proposed file contents while the tool runs, not the file on disk.
+  final String? previewCode;
 
   /// The pictures it returned (an image file read, a screenshot), shown
   /// under what it said as they are.
@@ -113,6 +191,35 @@ class ToolCallRow extends StatelessWidget {
 
   bool get _running => status == ToolStatus.running;
 
+  String? get _preview => _running ? previewCode : null;
+
+  String? get _previewLanguage =>
+      switch (p.extension(path ?? target).toLowerCase()) {
+        '.dart' => 'dart',
+        '.js' || '.mjs' || '.cjs' => 'javascript',
+        '.jsx' => 'javascriptreact',
+        '.ts' => 'typescript',
+        '.tsx' => 'typescriptreact',
+        '.py' => 'python',
+        '.rs' => 'rust',
+        '.go' => 'go',
+        '.java' => 'java',
+        '.c' || '.h' => 'c',
+        '.cc' || '.cpp' || '.hpp' => 'cpp',
+        '.cs' => 'csharp',
+        '.rb' => 'ruby',
+        '.sh' || '.bash' => 'shellscript',
+        '.ps1' => 'powershell',
+        '.json' => 'json',
+        '.jsonc' => 'jsonc',
+        '.yaml' || '.yml' => 'yaml',
+        '.md' => 'markdown',
+        '.html' || '.htm' => 'html',
+        '.css' => 'css',
+        '.sql' => 'sql',
+        _ => null,
+      };
+
   String? get _shown => switch (output?.trimRight()) {
     final text? when text.isNotEmpty => text,
     _ => null,
@@ -121,6 +228,7 @@ class ToolCallRow extends StatelessWidget {
   bool get _opens =>
       _answered == null &&
       (_todos != null ||
+          _preview != null ||
           results.isNotEmpty ||
           _shown != null ||
           images.isNotEmpty);
@@ -164,7 +272,7 @@ class ToolCallRow extends StatelessWidget {
   /// [FileOpenScope]) and it is in the project.
   FileOpenRequest? _file(FileOpenScope? files) {
     final path = this.path;
-    if (files == null || path == null) return null;
+    if (files == null || path == null || _preview != null) return null;
     if (kind != ToolKind.read && kind != ToolKind.edit) return null;
     final full = files.resolve(path);
     if (full == null) return null;
@@ -322,6 +430,14 @@ class ToolCallRow extends StatelessWidget {
           StepBody(child: _QuestionAnswers(answered: answered))
         else if (_todos case final todos? when expanded)
           StepBody(child: TodoNumberedList(todos: todos))
+        else if (_preview case final code? when expanded)
+          StepBody(
+            maxHeight: CodeCitationCard.maxCodeHeight,
+            padding: EdgeInsets.zero,
+            followEnd: _running,
+            scrollbar: true,
+            child: _StreamingCode(code: code, language: _previewLanguage),
+          )
         else if (expanded && (results.isNotEmpty || _shown != null))
           StepBody(
             child: results.isNotEmpty && files != null

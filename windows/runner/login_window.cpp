@@ -88,10 +88,11 @@ std::wstring TemporaryFolder() {
 
 }  // namespace
 
-LoginWindow::LoginWindow(flutter::BinaryMessenger* messenger, HWND owner)
+LoginWindow::LoginWindow(flutter::BinaryMessenger* messenger, HWND owner,
+                         const char* channel)
     : owner_(owner) {
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "baocode/login_window",
+      messenger, channel,
       &flutter::StandardMethodCodec::GetInstance());
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     HandleMethodCall(call, std::move(result));

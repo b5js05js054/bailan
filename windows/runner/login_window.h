@@ -28,7 +28,8 @@
 // and tells Flutter `closed` once it has, however it did.
 class LoginWindow {
  public:
-  LoginWindow(flutter::BinaryMessenger* messenger, HWND owner);
+  LoginWindow(flutter::BinaryMessenger* messenger, HWND owner,
+              const char* channel = "baocode/login_window");
   ~LoginWindow();
 
   LoginWindow(const LoginWindow&) = delete;

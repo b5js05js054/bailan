@@ -267,6 +267,9 @@ class ClaudeTranslator {
   // Streamed blocks of the current message.
   String? _messageId;
   int _messageSeq = 0;
+  int _currentGeneration = 0;
+  final Map<String, int> _messageGenerations = {};
+  final Map<String, int> _callGenerations = {};
   String? _endedMessageId;
   final Map<int, String> _streamed = {};
 
@@ -287,6 +290,15 @@ class ClaudeTranslator {
 
   /// Calls whose start streamed, that no whole message has brought yet.
   final Set<String> _streamedCalls = {};
+
+  /// Incremental file-writing inputs, keyed to their tool use.
+  final Map<String, _WriteInputPreview> _writePreviews = {};
+  final Set<String> _sidebandInputs = {};
+  final Set<String> _canonicalInputs = {};
+  final Set<String> _previewOnlyCalls = {};
+  final Map<int, String> _previewBlocks = {};
+  final Set<String> _withdrawnPreviews = {};
+  bool _previewMessageOpen = false;
 
   /// Since when the model has been at the next block: its message's start,
   /// else the last block's end.
@@ -372,6 +384,32 @@ class ClaudeTranslator {
   /// all at once at the end, are not shown again.
   final Set<String> _followed = {};
   final Set<String> _denied = {};
+  final Set<String> _terminalCalls = {};
+
+  String _terminalCallKey(String id, int generation) => '$generation:$id';
+
+  int _generationForMessage(String messageId) =>
+      _messageGenerations.putIfAbsent(
+        messageId,
+        () =>
+            _messageId == messageId ? _currentGeneration : ++_currentGeneration,
+      );
+
+  bool _beginCallGeneration(String id, int generation) {
+    final previous = _callGenerations[id];
+    if (previous == null || previous == generation) return false;
+    _denied.remove(id);
+    _tools.remove(id);
+    _agents.remove(id);
+    _unanswered.remove(id);
+    _streamedCalls.remove(id);
+    _previewOnlyCalls.remove(id);
+    _previewBlocks.removeWhere((_, previewId) => previewId == id);
+    _sidebandInputs.remove(id);
+    _canonicalInputs.remove(id);
+    _writePreviews.remove(id);
+    return true;
+  }
 
   /// Calls made and not answered yet: those of a stopped turn never are.
   final Set<String> _unanswered = {};
@@ -613,6 +651,8 @@ class ClaudeTranslator {
     }
     final parent = _forkedCommands[given] ?? given;
     switch (message['type']) {
+      case 'file_edit_stream' when !replaying:
+        _fileEditStream(message, parent);
       case 'stream_event' when parent == null:
         _streamEvent(
           _map(message['event']),
@@ -636,6 +676,66 @@ class ClaudeTranslator {
           _goalRecords.add(message);
         }
     }
+  }
+
+  final Map<String, int> _fileEditSequences = {};
+  final Set<String> _finishedFileEdits = {};
+  final Map<String, String> _fileEditPaths = {};
+  final Map<String, String> _fileEditContents = {};
+
+  void _fileEditStream(Map<String, Object?> message, String? parent) {
+    final edit = _string(message['edit_id']);
+    final id = _string(message['tool_use_id']);
+    final path = _string(message['file_path']);
+    final phase = _string(message['phase']);
+    final seq = claudeInt(message['seq']);
+    if (edit == null ||
+        path == null ||
+        phase == null ||
+        seq == null ||
+        _finishedFileEdits.contains(edit) ||
+        seq <= (_fileEditSequences[edit] ?? 0) ||
+        !const {
+          'begin',
+          'delta',
+          'commit',
+          'abort',
+          'conflict',
+        }.contains(phase)) {
+      return;
+    }
+    _fileEditSequences[edit] = seq;
+    if (id != null) _fileEditPaths[id] = path;
+    final active = phase == 'begin' || phase == 'delta';
+    if (!active) _finishedFileEdits.add(edit);
+    if (id != null &&
+        message['preview_only'] != true &&
+        message['content'] is String) {
+      _fileEditContents[id] = message['content'] as String;
+    }
+    final tool = _tools[id];
+    if (tool != null && tool.name == 'StreamFileContent' && active) {
+      final updated = _Tool(
+        tool.id,
+        tool.name,
+        tool.input,
+        tool.parent,
+        tool.startedAt,
+        preview: (path: path, code: _string(message['content'])),
+      );
+      _tools[id!] = updated;
+      _put(id, _toolItem(updated, _Outcome.running), parent: parent);
+    }
+    emit(
+      FileEditStreaming(
+        nextSeq(),
+        editId: edit,
+        path: path,
+        phase: phase,
+        original: _string(message['original']),
+        previewOnly: message['preview_only'] == true,
+      ),
+    );
   }
 
   // --- Turn times, replaying ------------------------------------------------------
@@ -853,6 +953,9 @@ class ClaudeTranslator {
   /// call left unanswered shows as failed, unless a subagent at work in the
   /// background (which goes on) made it.
   void settle() {
+    _previewMessageOpen = false;
+    _clearProvisionalPreviews();
+    _writePreviews.clear();
     // A message cut off: what it had used still counts.
     if (_messageUsage.isNotEmpty) _endMessage();
     for (final id in [..._thoughts.keys]) {
@@ -925,13 +1028,24 @@ class ClaudeTranslator {
   }) {
     switch (event['type']) {
       case 'message_start':
+        _clearProvisionalPreviews();
+        _previewMessageOpen = true;
+        _withdrawnPreviews.clear();
         final message = _map(event['message']);
         _messageId = message['id'] as String?;
         _messageSeq++;
+        _currentGeneration++;
+        if (_messageId != null) {
+          _messageGenerations[_messageId!] = _currentGeneration;
+        }
         _unclaimed.remove('$_messageId:text');
         _unclaimed.remove('$_messageId:thinking');
         _endedMessageId = null;
         _streamed.clear();
+        _writePreviews.clear();
+        _sidebandInputs.clear();
+        _canonicalInputs.clear();
+        _previewOnlyCalls.clear();
         _messageBlocks.clear();
         _blockSince = DateTime.now();
         _messageUsage = {..._map(message['usage'])};
@@ -959,11 +1073,27 @@ class ClaudeTranslator {
         if (claudeInt(abandoned['from_block_index']) case final from?) {
           _abandon(abandoned['api_message_id'] as String?, from);
         }
+        _previewMessageOpen = false;
+        _clearProvisionalPreviews();
+        _writePreviews.clear();
+        _sidebandInputs.clear();
+        _canonicalInputs.clear();
+        _streamed.clear();
         _endMessage();
+      case 'tool_input_preview':
+        _toolInputPreview(event);
       case 'content_block_start':
         final index = claudeInt(event['index']) ?? 0;
         final block = _map(event['content_block']);
         final id = '$_messageSeq:$_messageId:$index';
+        final previewId = _previewBlocks[index];
+        if (previewId != null &&
+            (block['type'] != 'tool_use' ||
+                block['id'] != previewId ||
+                block['name'] != _tools[previewId]?.name)) {
+          _previewBlocks.remove(index);
+          if (_previewOnlyCalls.contains(previewId)) _dropCall(previewId);
+        }
         switch (block['type']) {
           case 'thinking' || 'redacted_thinking':
             _messageThought = true;
@@ -996,10 +1126,42 @@ class ClaudeTranslator {
             _lastReplyEventId = null;
             final toolId = block['id'] as String;
             final name = block['name'] as String;
+            _streamed[index] = toolId;
             _messageBlocks[index] = toolId;
-            if (!_tools.containsKey(toolId)) {
+            final input = _map(block['input']);
+            final newGeneration = _beginCallGeneration(
+              toolId,
+              _currentGeneration,
+            );
+            if (name == 'StreamFileContent' ||
+                name == 'Write' ||
+                name == 'Edit' ||
+                name == 'MultiEdit' ||
+                name == 'NotebookEdit') {
+              _writePreviews.putIfAbsent(
+                toolId,
+                () => _WriteInputPreview(name),
+              );
+            }
+            final provisional = _previewOnlyCalls.remove(toolId);
+            if (input.isNotEmpty || newGeneration) {
+              _canonicalInputs.add(toolId);
+              _sidebandInputs.remove(toolId);
+              _writePreviews.remove(toolId);
+            }
+            if (!_tools.containsKey(toolId) ||
+                provisional ||
+                newGeneration ||
+                input.isNotEmpty) {
               _streamedCalls.add(toolId);
-              _toolUse(toolId, name, const {}, null);
+              _toolUse(
+                toolId,
+                name,
+                input,
+                null,
+                generation: _currentGeneration,
+                preservePreview: provisional && input.isEmpty && !newGeneration,
+              );
             }
           default:
             return;
@@ -1014,6 +1176,31 @@ class ClaudeTranslator {
         final id = _streamed[claudeInt(event['index']) ?? 0];
         if (id == null) return;
         switch (delta['type']) {
+          case 'input_json_delta':
+            final json = _string(delta['partial_json']) ?? '';
+            if (json.isEmpty) return;
+            if (_canonicalInputs.add(id) && _sidebandInputs.remove(id)) {
+              final name = _tools[id]?.name;
+              _writePreviews.remove(id);
+              if (name != null) _writePreviews[id] = _WriteInputPreview(name);
+              final known = _tools[id];
+              if (known != null && known.preview != null) {
+                final cleared = _Tool(
+                  known.id,
+                  known.name,
+                  known.input,
+                  known.parent,
+                  known.startedAt,
+                );
+                _tools[id] = cleared;
+                _put(
+                  id,
+                  _toolItem(cleared, _Outcome.running),
+                  parent: cleared.parent,
+                );
+              }
+            }
+            _writeInputDelta(id, json);
           case 'thinking_delta':
             final thought = _thoughts[id];
             if (thought == null) return;
@@ -1050,6 +1237,11 @@ class ClaudeTranslator {
         _blockSince = DateTime.now();
         final id = _streamed.remove(claudeInt(event['index']) ?? 0);
         if (id == null) return;
+        _writePreviews.remove(id);
+        if (_tools.containsKey(id)) {
+          _canonicalInputs.add(id);
+          _sidebandInputs.remove(id);
+        }
         if (_thoughts.containsKey(id)) {
           _completeThought(id, null);
         } else if (_textLength.remove(id) != null &&
@@ -1057,6 +1249,99 @@ class ClaudeTranslator {
           emit(ItemCompleted(nextSeq(), id));
         }
     }
+  }
+
+  /// A display-only input can precede its executable block, including for
+  /// parallel calls whose canonical blocks have not opened yet.
+  void _toolInputPreview(Map<String, Object?> event) {
+    if (replaying || !_previewMessageOpen) return;
+    final index = claudeInt(event['index']);
+    final id = _string(event['tool_use_id']);
+    final name = _string(event['name']);
+    final json = _string(event['partial_json']);
+    if (index == null ||
+        index < 0 ||
+        id == null ||
+        id.isEmpty ||
+        json == null ||
+        json.isEmpty ||
+        (name != 'StreamFileContent' &&
+            name != 'Write' &&
+            name != 'Edit' &&
+            name != 'MultiEdit' &&
+            name != 'NotebookEdit') ||
+        _canonicalInputs.contains(id) ||
+        _terminalCalls.contains(_terminalCallKey(id, _currentGeneration)) ||
+        _withdrawnPreviews.contains(id)) {
+      return;
+    }
+    final canonicalId = _messageBlocks[index];
+    if (canonicalId != null && canonicalId != id) return;
+    final previewId = _previewBlocks[index];
+    if (previewId != null && previewId != id) return;
+    if (_previewBlocks.entries.any(
+          (entry) => entry.value == id && entry.key != index,
+        ) ||
+        _messageBlocks.entries.any(
+          (entry) => entry.value == id && entry.key != index,
+        )) {
+      return;
+    }
+    final known = _tools[id];
+    final previousGeneration = _callGenerations[id];
+    final newGeneration =
+        previousGeneration != null && previousGeneration != _currentGeneration;
+    if (newGeneration) {
+      _beginCallGeneration(id, _currentGeneration);
+      _callGenerations[id] = _currentGeneration;
+    }
+    final current = newGeneration ? null : known;
+    if (current != null &&
+        (current.name != name ||
+            (canonicalId != id && !_previewOnlyCalls.contains(id)))) {
+      return;
+    }
+    _previewBlocks[index] = id;
+    if (current == null) {
+      final tool = _Tool(id, name!, const {}, null, null);
+      _tools[id] = tool;
+      _previewOnlyCalls.add(id);
+      _callGenerations[id] = _currentGeneration;
+      _put(id, _toolItem(tool, _Outcome.running));
+    }
+    _sidebandInputs.add(id);
+    _writePreviews.putIfAbsent(id, () => _WriteInputPreview(name!));
+    _writeInputDelta(id, json);
+    _report(null);
+  }
+
+  /// Unclaimed proposals never become real calls just because a stream ends.
+  void _clearProvisionalPreviews() {
+    for (final id in [..._previewOnlyCalls]) {
+      _dropCall(id);
+    }
+    _previewOnlyCalls.clear();
+    _previewBlocks.clear();
+  }
+
+  /// Updates only the visible proposal, never an executed edit or tool input.
+  void _writeInputDelta(String id, String delta) {
+    final parser = _writePreviews[id];
+    final known = _tools[id];
+    if (parser == null || known == null || !parser.add(delta)) return;
+    final tool = _Tool(
+      known.id,
+      known.name,
+      known.input,
+      known.parent,
+      known.startedAt,
+      preview: (
+        path: _fileEditPaths[id] ?? parser.path,
+        code: _fileEditContents[id] ?? parser.code,
+      ),
+    );
+    _tools[id] = tool;
+    _put(id, _toolItem(tool, _Outcome.running), parent: tool.parent);
   }
 
   /// Meters [delta]'s text, and reports what is written now and then.
@@ -1273,12 +1558,28 @@ class ClaudeTranslator {
               );
             }
           }
-          _streamedCalls.remove(block['id']);
+          final toolId = block['id'] as String;
+          final name = block['name'] as String;
+          final input = _map(block['input']);
+          final generation = parent == null
+              ? _generationForMessage(messageId)
+              : (_callGenerations[toolId] ?? _currentGeneration);
+          final newGeneration = _beginCallGeneration(toolId, generation);
+          if (parent == null) _canonicalInputs.add(toolId);
+          if (parent == null || newGeneration) {
+            _callGenerations[toolId] = generation;
+          }
+          _previewOnlyCalls.remove(toolId);
+          _previewBlocks.removeWhere((_, id) => id == toolId);
+          _sidebandInputs.remove(toolId);
+          _writePreviews.remove(toolId);
+          _streamedCalls.remove(toolId);
           _toolUse(
-            block['id'] as String,
-            block['name'] as String,
-            _map(block['input']),
+            toolId,
+            name,
+            input,
             parent,
+            generation: generation,
             allowPlan: message['planArtifact'] != false,
           );
       }
@@ -1291,6 +1592,11 @@ class ClaudeTranslator {
   /// say them again.
   void _abandon(String? messageId, int from) {
     if (messageId != null && messageId != _messageId) return;
+    for (final MapEntry(key: index, value: id) in [..._previewBlocks.entries]) {
+      if (index < from) continue;
+      _previewBlocks.remove(index);
+      _dropCall(id);
+    }
     for (final MapEntry(key: index, value: id) in [..._messageBlocks.entries]) {
       if (index < from) continue;
       _messageBlocks.remove(index);
@@ -1341,9 +1647,21 @@ class ClaudeTranslator {
 
   /// The call [id], never made: its card goes.
   void _dropCall(String id) {
+    if (!_previewOnlyCalls.contains(id)) {
+      _terminalCalls.add(
+        _terminalCallKey(id, _callGenerations[id] ?? _currentGeneration),
+      );
+    }
+    _withdrawnPreviews.add(id);
+    _previewOnlyCalls.remove(id);
+    _previewBlocks.removeWhere((_, previewId) => previewId == id);
+    _sidebandInputs.remove(id);
+    _canonicalInputs.remove(id);
+    _writePreviews.remove(id);
     _tools.remove(id);
     _agents.remove(id);
     _unanswered.remove(id);
+    _callGenerations.remove(id);
     emit(ItemRemoved(nextSeq(), id));
   }
 
@@ -1569,9 +1887,15 @@ class ClaudeTranslator {
     String name,
     Map<String, Object?> input,
     String? parent, {
+    int generation = 0,
     bool allowPlan = true,
+    bool preservePreview = false,
   }) {
     final known = _tools[id];
+    // Results and denials are terminal for their message generation even if
+    // a later whole assistant message reuses the same provider call ID.
+    if (_terminalCalls.contains(_terminalCallKey(id, generation))) return;
+    _callGenerations[id] = generation;
     // The streamed start has no input yet; the whole message fills it in.
     final tool = _Tool(
       id,
@@ -1579,12 +1903,13 @@ class ClaudeTranslator {
       input,
       known?.parent ?? parent,
       known?.startedAt,
+      preview: preservePreview ? known?.preview : null,
     );
     _tools[id] = tool;
     if (allowPlan && tool.parent == null && _isPlanCall(name, input)) {
       return _planCall(id, name, input);
     }
-    if (known == null && !replaying) _unanswered.add(id);
+    if (!replaying) _unanswered.add(id);
     switch (name) {
       case 'Agent' || 'Task':
         final agent = _agents[id] ??= _Agent(
@@ -1697,7 +2022,12 @@ class ClaudeTranslator {
     // What it did, or does while it runs.
     String tense(String done, String doing) =>
         outcome == _Outcome.running ? doing : done;
-    String? path(String key) => _string(input[key]);
+    final preview = outcome == _Outcome.running ? tool.preview : null;
+    String? path(String key) =>
+        _string(input[key]) ??
+        (key == 'file_path' || key == 'notebook_path'
+            ? _fileEditPaths[tool.id] ?? preview?.path
+            : null);
     String base(String? path) =>
         path == null ? '' : path.split(RegExp(r'[/\\]')).last;
     final name = tool.name;
@@ -1774,9 +2104,17 @@ class ClaudeTranslator {
         path: path('path'),
         status: status,
       ),
-      'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => ToolCallItem(
+      'Edit' ||
+      'MultiEdit' ||
+      'Write' ||
+      'NotebookEdit' ||
+      'StreamFileContent' => ToolCallItem(
         kind: ToolKind.edit,
-        label: name == 'Write'
+        tool: name,
+        previewCode: outcome == _Outcome.running
+            ? preview?.code ?? _WriteInputPreview.codeOf(name, input)
+            : null,
+        label: name == 'Write' || name == 'StreamFileContent'
             ? tense('Wrote', 'Writing')
             : tense('Edited', 'Editing'),
         target: base(path('file_path') ?? path('notebook_path')),
@@ -2226,6 +2564,14 @@ class ClaudeTranslator {
     final tool = id == null ? null : _tools[id];
     if (id == null || tool == null) return;
     _unanswered.remove(id);
+    _terminalCalls.add(
+      _terminalCallKey(id, _callGenerations[id] ?? _currentGeneration),
+    );
+    _withdrawnPreviews.add(id);
+    _previewOnlyCalls.remove(id);
+    _previewBlocks.removeWhere((_, previewId) => previewId == id);
+    _unanswered.remove(id);
+    _writePreviews.remove(id);
     final error = block['is_error'] == true;
     final text = _resultText(block['content']);
     final structured = result is Map ? result.cast<String, Object?>() : null;
@@ -2324,7 +2670,11 @@ class ClaudeTranslator {
           }
         }
         return;
-      case 'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit'
+      case 'Edit' ||
+              'MultiEdit' ||
+              'Write' ||
+              'NotebookEdit' ||
+              'StreamFileContent'
           when outcome == _Outcome.done && structured != null:
         if (_diff(id, tool, structured)) return;
       // A subagent's: its result has no patch, the input says what it did.
@@ -2559,6 +2909,7 @@ class ClaudeTranslator {
         lines: lines,
         added: added,
         removed: removed,
+        streamed: tool.name == 'StreamFileContent',
       ),
       parent: tool.parent,
     );
@@ -2767,6 +3118,13 @@ class ClaudeTranslator {
         final tool = id == null ? null : _tools[id];
         if (id == null || tool == null) return;
         _denied.add(id);
+        _terminalCalls.add(
+          _terminalCallKey(id, _callGenerations[id] ?? _currentGeneration),
+        );
+        _withdrawnPreviews.add(id);
+        _previewOnlyCalls.remove(id);
+        _previewBlocks.removeWhere((_, previewId) => previewId == id);
+        _writePreviews.remove(id);
         // A round of planning's card says what became of it.
         if (_planCalls.containsKey(id)) return;
         _put(id, _toolItem(tool, _Outcome.denied), parent: tool.parent);
@@ -3981,16 +4339,200 @@ class ClaudeTranslator {
   };
 }
 
+/// Reads just file paths and proposed source strings from an unfinished input.
+/// Every JSON code unit is visited once; escape state survives delta boundaries.
+/// It is a preview reader, not a replacement for the authoritative JSON decoder.
+class _WriteInputPreview {
+  _WriteInputPreview(this.name);
+
+  final String name;
+  final _frames = <_PreviewFrame>[];
+  final _code = <StringBuffer>[];
+  String? path;
+  String? get code => _code.isEmpty ? null : _code.join('\n\n');
+  StringBuffer? _token;
+  bool _quoted = false;
+  bool _key = false;
+  bool _path = false;
+  bool _source = false;
+  bool _escape = false;
+  int _unicodeLeft = 0;
+  int _unicode = 0;
+  int? _high;
+  bool _changed = false;
+
+  static String? codeOf(String name, Map<String, Object?> input) =>
+      switch (name) {
+        'Write' || 'StreamFileContent' =>
+          input['content'] is String ? input['content'] as String : null,
+        'Edit' =>
+          input['new_string'] is String ? input['new_string'] as String : null,
+        'NotebookEdit' =>
+          input['new_source'] is String ? input['new_source'] as String : null,
+        'MultiEdit' => switch (input['edits']) {
+          final List edits => switch ([
+            for (final edit in edits)
+              if (edit case {'new_string': final String text}) text,
+          ]) {
+            final texts when texts.isNotEmpty => texts.join('\n\n'),
+            _ => null,
+          },
+          _ => null,
+        },
+        _ => null,
+      };
+
+  bool add(String delta) {
+    _changed = false;
+    for (final unit in delta.codeUnits) {
+      if (_quoted) {
+        if (_unicodeLeft > 0) {
+          final digit = switch (unit) {
+            >= 48 && <= 57 => unit - 48,
+            >= 65 && <= 70 => unit - 55,
+            >= 97 && <= 102 => unit - 87,
+            _ => -1,
+          };
+          if (digit < 0) continue;
+          _unicode = (_unicode << 4) | digit;
+          if (--_unicodeLeft == 0) _append(_unicode);
+        } else if (_escape) {
+          _escape = false;
+          if (unit == 117) {
+            _unicode = 0;
+            _unicodeLeft = 4;
+          } else {
+            final decoded = switch (unit) {
+              34 || 47 || 92 => unit,
+              98 => 8,
+              102 => 12,
+              110 => 10,
+              114 => 13,
+              116 => 9,
+              _ => null,
+            };
+            if (decoded != null) _append(decoded);
+          }
+        } else if (unit == 92) {
+          _escape = true;
+        } else if (unit == 34) {
+          if (_high case final high?) {
+            _token?.writeCharCode(high);
+            _high = null;
+          }
+          _quoted = false;
+          if (_key) {
+            _frames.last.key = _token.toString();
+            _frames.last.wantsKey = false;
+          } else if (_path) {
+            final value = _token.toString();
+            if (value != path) {
+              path = value;
+              _changed = true;
+            }
+          }
+          _token = null;
+        } else {
+          _append(unit);
+        }
+        continue;
+      }
+      switch (unit) {
+        case 123 || 91: // Object or array; remember the owning property.
+          final field = _frames.isEmpty ? null : _frames.last.key;
+          _frames.add(_PreviewFrame(unit == 123, field));
+        case 125 || 93:
+          if (_frames.isNotEmpty) _frames.removeLast();
+        case 44:
+          if (_frames.isNotEmpty && _frames.last.object) {
+            _frames.last.wantsKey = true;
+            _frames.last.key = null;
+          }
+        case 34:
+          if (_frames.isEmpty) continue;
+          final frame = _frames.last;
+          _key = frame.object && frame.wantsKey;
+          _path =
+              !_key &&
+              _frames.length == 1 &&
+              (frame.key == 'file_path' || frame.key == 'notebook_path');
+          _source =
+              !_key &&
+              switch (name) {
+                'Write' || 'StreamFileContent' =>
+                  _frames.length == 1 && frame.key == 'content',
+                'Edit' => _frames.length == 1 && frame.key == 'new_string',
+                'NotebookEdit' =>
+                  _frames.length == 1 && frame.key == 'new_source',
+                'MultiEdit' =>
+                  _frames.length == 3 &&
+                      !_frames[1].object &&
+                      _frames[1].field == 'edits' &&
+                      frame.object &&
+                      frame.key == 'new_string',
+                _ => false,
+              };
+          _token = _key || _path || _source ? StringBuffer() : null;
+          if (_source) {
+            if (name != 'MultiEdit') _code.clear();
+            _code.add(_token!);
+            _changed = true; // An empty file is a preview too.
+          }
+          _quoted = true;
+      }
+    }
+    return _changed;
+  }
+
+  void _append(int unit) {
+    if (_token == null) return;
+    // Do not expose a surrogate halfway through a Unicode escape or delta.
+    if (_high case final high?) {
+      _token!.writeCharCode(high);
+      _high = null;
+      if (unit >= 0xdc00 && unit <= 0xdfff) {
+        _token!.writeCharCode(unit);
+        if (_source) _changed = true;
+        return;
+      }
+    }
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      _high = unit;
+      return;
+    }
+    _token!.writeCharCode(unit);
+    if (_source) _changed = true;
+  }
+}
+
+class _PreviewFrame {
+  _PreviewFrame(this.object, this.field) : wantsKey = object;
+
+  final bool object;
+  final String? field;
+  bool wantsKey;
+  String? key;
+}
+
 enum _Outcome { running, done, failed, denied }
 
 class _Tool {
-  _Tool(this.id, this.name, this.input, this.parent, DateTime? startedAt)
-    : startedAt = startedAt ?? DateTime.now();
+  _Tool(
+    this.id,
+    this.name,
+    this.input,
+    this.parent,
+    DateTime? startedAt, {
+    this.preview,
+  }) : startedAt = startedAt ?? DateTime.now();
 
   /// Its tool use's.
   final String id;
   final String name;
   final Map<String, Object?> input;
+
+  /// Proposed text only: the authoritative input stays untouched until whole.
+  final ({String? path, String? code})? preview;
 
   /// The subagent's tool use id, for a subagent's tool.
   final String? parent;

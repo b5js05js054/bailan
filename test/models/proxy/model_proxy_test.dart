@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,6 +30,9 @@ class FakeUpstream {
   /// The status, and the lines of the answer.
   (int, List<String>) Function(Object? body) reply = (_) => (200, const []);
 
+  /// A reply that can flush before it finishes. The server closes the response.
+  Future<void> Function(Object? body, HttpResponse response)? streamReply;
+
   String get base => 'http://127.0.0.1:${_server.port}/v1';
 
   Future<void> _handle(HttpRequest request) async {
@@ -42,12 +46,19 @@ class FakeUpstream {
       headers: headers,
       body: body,
     ));
-    final (status, lines) = reply(body);
-    request.response.statusCode = status;
-    for (final line in lines) {
-      request.response.write('$line\n');
+    try {
+      if (streamReply case final write?) {
+        await write(body, request.response);
+      } else {
+        final (status, lines) = reply(body);
+        request.response.statusCode = status;
+        for (final line in lines) {
+          request.response.write('$line\n');
+        }
+      }
+    } finally {
+      await request.response.close();
     }
-    await request.response.close();
   }
 
   Future<void> close() => _server.close(force: true);
@@ -64,24 +75,38 @@ Future<ProxyAnswer> post(
   Uri url,
   Map<String, Object?> body, {
   Map<String, String> headers = const {},
+  void Function(Map<String, Object?> event)? onEvent,
+  Duration? timeout,
 }) async {
   final client = HttpClient();
-  try {
+  Future<ProxyAnswer> read() async {
     final request = await client.postUrl(url);
     headers.forEach(request.headers.set);
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode(body));
     final response = await request.close();
-    final text = await utf8.decodeStream(response);
-    return (
-      status: response.statusCode,
-      text: text,
-      data: [
-        for (final line in const LineSplitter().convert(text))
-          if (line.startsWith('data: ') && line != 'data: [DONE]')
-            (jsonDecode(line.substring(6)) as Map).cast<String, Object?>(),
-      ],
-    );
+    final text = StringBuffer();
+    final data = <Map<String, Object?>>[];
+    await for (final line
+        in response
+            .transform(utf8.decoder)
+            .map((chunk) {
+              text.write(chunk);
+              return chunk;
+            })
+            .transform(const LineSplitter())) {
+      if (!line.startsWith('data: ') || line == 'data: [DONE]') continue;
+      final event = (jsonDecode(line.substring(6)) as Map)
+          .cast<String, Object?>();
+      data.add(event);
+      onEvent?.call(event);
+    }
+    return (status: response.statusCode, text: '$text', data: data);
+  }
+
+  try {
+    final answer = read();
+    return await (timeout == null ? answer : answer.timeout(timeout));
   } finally {
     client.close(force: true);
   }
@@ -333,6 +358,329 @@ void main() {
     expect((delta['delta']! as Map)['stop_reason'], 'tool_use');
     expect((delta['usage']! as Map)['output_tokens'], 7);
     expect(errors, [null]);
+  });
+
+  group('HTTP tool input previews', () {
+    const eventTimeout = Duration(seconds: 5);
+    const roundtripTimeout = Duration(seconds: 10);
+
+    String chunk(Map<String, Object?> delta, {String? finish}) =>
+        'data: ${jsonEncode({
+          'id': 'c_preview',
+          'object': 'chat.completion.chunk',
+          'created': 1,
+          'model': 'gpt-5',
+          'choices': [
+            {'index': 0, 'delta': delta, 'finish_reason': finish},
+          ],
+        })}\n\n';
+
+    // The relay uses the same call shape under delta.tool_call_previews;
+    // function.arguments is a fragment, not a cumulative snapshot.
+    Map<String, Object?> call(String arguments, {bool identify = false}) => {
+      'index': 0,
+      if (identify) 'id': 'call_write',
+      if (identify) 'type': 'function',
+      'function': {if (identify) 'name': 'Write', 'arguments': arguments},
+    };
+
+    Future<ProxyAnswer> writeRequest(
+      void Function(Map<String, Object?> event) onEvent,
+    ) async => post(
+      await messages(),
+      {
+        'model': 'gpt-5',
+        'max_tokens': 1000,
+        'stream': true,
+        'tools': [
+          {
+            'name': 'Write',
+            'description': 'Writes a file',
+            'input_schema': {
+              'type': 'object',
+              'properties': {
+                'file_path': {'type': 'string'},
+                'content': {'type': 'string'},
+              },
+              'required': ['file_path', 'content'],
+            },
+          },
+        ],
+        'messages': [
+          {'role': 'user', 'content': 'write a.dart'},
+        ],
+      },
+      headers: {'x-api-key': 'tok'},
+      onEvent: onEvent,
+      timeout: roundtripTimeout,
+    );
+
+    List<Map<String, Object?>> previews(List<Map<String, Object?>> data) => [
+      for (final event in data)
+        if (event['type'] == 'tool_input_preview') event,
+    ];
+
+    List<Map<String, Object?>> inputs(List<Map<String, Object?>> data) => [
+      for (final event in data)
+        if (event case {
+          'type': 'content_block_delta',
+          'delta': {'type': 'input_json_delta'},
+        })
+          event,
+    ];
+
+    List<Map<String, Object?>> toolStarts(List<Map<String, Object?>> data) => [
+      for (final event in data)
+        if (event case {
+          'type': 'content_block_start',
+          'content_block': {'type': 'tool_use'},
+        })
+          event,
+    ];
+
+    void release(Completer<void> gate) {
+      if (!gate.isCompleted) gate.complete();
+    }
+
+    for (final source in ['tool_calls', 'tool_call_previews']) {
+      test('$source is flushed before final input and finalizes once', () async {
+        const first = '{"file_path":"a.dart","content":"hel';
+        const second = r'lo\n世界"}';
+        const canonical = r'{"file_path":"a.dart","content":"final\n世界"}';
+        final allowContinuation = Completer<void>();
+        final allowFinish = Completer<void>();
+        final firstPreview = Completer<void>();
+        final secondPreview = Completer<void>();
+        final received = <Map<String, Object?>>[];
+        var sentFinal = false;
+        final sideband = source == 'tool_call_previews';
+
+        upstream.streamReply = (_, response) async {
+          response
+            ..bufferOutput = false
+            ..headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            );
+          if (sideband) {
+            // Go announces the formal identity with no executable input yet.
+            response.write(
+              chunk({
+                'tool_calls': [call('', identify: true)],
+              }),
+            );
+          }
+          response.write(
+            chunk({
+              source: [call(first, identify: true)],
+            }),
+          );
+          await response.flush();
+          await allowContinuation.future.timeout(roundtripTimeout);
+          response.write(
+            chunk({
+              source: [call(second, identify: sideband)],
+            }),
+          );
+          await response.flush();
+          await allowFinish.future.timeout(roundtripTimeout);
+          sentFinal = true;
+          if (sideband) {
+            // Final validation may change the proposal; only this input can run.
+            response.write(
+              chunk({
+                'tool_calls': [call(canonical)],
+              }),
+            );
+          }
+          response
+            ..write(chunk(const {}, finish: 'tool_calls'))
+            ..write('data: [DONE]\n\n');
+        };
+
+        final pending = writeRequest((event) {
+          received.add(event);
+          if (event case {
+            'type': 'content_block_delta',
+            'delta': {'type': 'input_json_delta'},
+          }) {
+            expect(allowFinish.isCompleted, isTrue);
+            expect(sentFinal, isTrue);
+          }
+          if (event['type'] != 'tool_input_preview') return;
+          if (event['partial_json'] == first) release(firstPreview);
+          if (event['partial_json'] == second) release(secondPreview);
+        });
+        // Observe errors immediately, even while a missing preview is awaited.
+        final settled = pending.then<void>((_) {}, onError: (Object _) {});
+        try {
+          await firstPreview.future.timeout(eventTimeout);
+          expect(allowContinuation.isCompleted, isFalse);
+          expect(allowFinish.isCompleted, isFalse);
+          expect(sentFinal, isFalse);
+          expect(previews(received), [
+            {
+              'type': 'tool_input_preview',
+              'index': 0,
+              'tool_use_id': 'call_write',
+              'name': 'Write',
+              'partial_json': first,
+            },
+          ]);
+          expect(inputs(received), isEmpty);
+          expect(
+            received.where((e) => e['type'] == 'content_block_stop'),
+            isEmpty,
+          );
+          expect(received.where((e) => e['type'] == 'message_stop'), isEmpty);
+
+          release(allowContinuation);
+          await secondPreview.future.timeout(eventTimeout);
+          expect(allowFinish.isCompleted, isFalse);
+          expect(sentFinal, isFalse);
+          expect(previews(received).map((e) => e['partial_json']), [
+            first,
+            second,
+          ]);
+          // Even a complete raw JSON object is not authoritative until finish.
+          expect(inputs(received), isEmpty);
+          expect(
+            received.where((e) => e['type'] == 'content_block_stop'),
+            isEmpty,
+          );
+          expect(received.where((e) => e['type'] == 'message_stop'), isEmpty);
+          final beforeFinish = received.length;
+
+          release(allowFinish);
+          final answer = await pending;
+          expect(answer.status, 200);
+          expect(sentFinal, isTrue);
+          expect(previews(answer.data).map((e) => e['partial_json']), [
+            first,
+            second,
+          ], reason: 'Final canonical arguments must not replay the preview');
+          final starts = toolStarts(answer.data);
+          expect(starts, hasLength(1));
+          expect(starts.single['content_block'], {
+            'type': 'tool_use',
+            'id': 'call_write',
+            'name': 'Write',
+            'input': <String, Object?>{},
+          });
+          final authoritative = inputs(answer.data);
+          expect(authoritative, hasLength(1));
+          expect(authoritative.single['index'], starts.single['index']);
+          expect(
+            answer.data.indexOf(authoritative.single),
+            greaterThanOrEqualTo(beforeFinish),
+          );
+          final json =
+              (authoritative.single['delta']! as Map)['partial_json'] as String;
+          expect(json, sideband ? canonical : first + second);
+          expect(jsonDecode(json), {
+            'file_path': 'a.dart',
+            'content': sideband ? 'final\n世界' : 'hello\n世界',
+          });
+          expect(answer.data.where((e) => e['type'] == 'content_block_stop'), [
+            {'type': 'content_block_stop', 'index': starts.single['index']},
+          ]);
+          final delta = answer.data.singleWhere(
+            (e) => e['type'] == 'message_delta',
+          );
+          expect((delta['delta']! as Map)['stop_reason'], 'tool_use');
+          expect(
+            answer.data.where((e) => e['type'] == 'message_stop'),
+            hasLength(1),
+          );
+          expect(answer.data.last['type'], 'message_stop');
+          expect(errors, [null]);
+        } finally {
+          release(allowContinuation);
+          release(allowFinish);
+          await settled;
+        }
+      });
+    }
+
+    for (final ending in ['finish_reason', '[DONE]', 'EOF']) {
+      test('sideband-only $ending cannot produce executable input', () async {
+        const arguments = '{"file_path":"a.dart","content":"preview only"}';
+        final allowFinish = Completer<void>();
+        final previewReceived = Completer<void>();
+        final received = <Map<String, Object?>>[];
+        var sentFinal = false;
+        upstream.streamReply = (_, response) async {
+          response
+            ..bufferOutput = false
+            ..headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            )
+            ..write(
+              chunk({
+                'tool_call_previews': [call(arguments, identify: true)],
+              }),
+            );
+          await response.flush();
+          await allowFinish.future.timeout(roundtripTimeout);
+          sentFinal = true;
+          if (ending == 'finish_reason') {
+            response.write(chunk(const {}, finish: 'tool_calls'));
+          }
+          if (ending != 'EOF') response.write('data: [DONE]\n\n');
+        };
+
+        final pending = writeRequest((event) {
+          received.add(event);
+          if (event['type'] == 'tool_input_preview') release(previewReceived);
+        });
+        final settled = pending.then<void>((_) {}, onError: (Object _) {});
+        try {
+          await previewReceived.future.timeout(eventTimeout);
+          expect(allowFinish.isCompleted, isFalse);
+          expect(sentFinal, isFalse);
+          expect(previews(received), [
+            {
+              'type': 'tool_input_preview',
+              'index': 0,
+              'tool_use_id': 'call_write',
+              'name': 'Write',
+              'partial_json': arguments,
+            },
+          ]);
+          expect(toolStarts(received), isEmpty);
+          expect(inputs(received), isEmpty);
+          expect(received.where((e) => e['type'] == 'message_stop'), isEmpty);
+
+          release(allowFinish);
+          final answer = await pending;
+          expect(answer.status, 200);
+          expect(sentFinal, isTrue);
+          expect(previews(answer.data), hasLength(1));
+          expect(toolStarts(answer.data), isEmpty);
+          expect(inputs(answer.data), isEmpty);
+          expect(
+            answer.data.where((e) => e['type'] == 'content_block_stop'),
+            isEmpty,
+          );
+          final delta = answer.data.singleWhere(
+            (e) => e['type'] == 'message_delta',
+          );
+          expect((delta['delta']! as Map)['stop_reason'], 'end_turn');
+          expect(
+            answer.data.where((e) => e['type'] == 'message_stop'),
+            hasLength(1),
+          );
+          expect(answer.data.last['type'], 'message_stop');
+          expect(errors, [null]);
+        } finally {
+          release(allowFinish);
+          await settled;
+        }
+      });
+    }
   });
 
   test('a model with no effort, or Disable, is not asked to think', () async {

@@ -71,6 +71,7 @@ class ApiError implements Exception {
     this.message, {
     this.status,
     this.type,
+    this.code,
     this.retryable = false,
     this.retryAfter,
     this.requestId,
@@ -82,6 +83,9 @@ class ApiError implements Exception {
   /// The API's own name for it: `overloaded_error`,
   /// `invalid_request_error`, …
   final String? type;
+
+  /// A stable, provider-specific error code, when the API gives one.
+  final String? code;
   final bool retryable;
   final Duration? retryAfter;
   final String? requestId;
@@ -94,6 +98,9 @@ class ApiError implements Exception {
           message.contains('too many tokens') ||
           message.contains('context length') ||
           message.contains('context window'));
+
+  /// Whether a provider session must be compacted or started anew.
+  bool get sessionTurnLimit => code == 'session_turn_limit_exceeded';
 
   /// Whether the key is missing, wrong or not allowed.
   bool get authentication =>

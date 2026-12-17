@@ -241,6 +241,8 @@ class Transcript {
         if (_pending.remove(requestId) == null) return false;
       case FileEdited(:final change, :final turnId):
         edits.add((seq: event.seq, change: change, turnId: turnId));
+      case FileEditStreaming():
+        break;
       case PlanWritten(:final path):
         plan = (path: path, seq: event.seq);
       case ChangesReverted():

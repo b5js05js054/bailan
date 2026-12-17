@@ -9,6 +9,7 @@ import '../tools/session_tools.dart';
 import '../tools/skill_tool.dart';
 import '../tools/team_tools.dart';
 import '../tools/todo_tool.dart';
+import '../tools/streamed_file_edits.dart';
 import '../tools/tool.dart';
 import '../tools/web_tools.dart';
 import '../tools/worktree_tools.dart';
@@ -29,6 +30,7 @@ class Toolbox {
     const AgentTool(),
     const AskUserQuestionTool(),
     const BashTool(),
+    BeginFileEditTool(),
     const CronCreateTool(),
     const CronDeleteTool(),
     const CronListTool(),
@@ -46,6 +48,7 @@ class Toolbox {
     const ScheduleWakeupTool(),
     const SendMessageTool(),
     const SkillTool(),
+    StreamFileContentTool(),
     const TaskStopTool(),
     const TodoWriteTool(),
     _webFetch,
@@ -64,6 +67,11 @@ class Toolbox {
   /// takes it from the model too), and those the session was not given.
   bool _offered(Tool tool) {
     if (!tool.isEnabled(session)) return false;
+    // The new protocol must not grant editing to a tool set that previously
+    // excluded either writer. Such sets continue using their original tools.
+    if (_streamed(tool) && (!_offered(EditTool()) || !_offered(WriteTool()))) {
+      return false;
+    }
     if (session.options.tools case final only?
         when !only.contains(tool.name) &&
             !tool.aliases.any(only.contains) &&
@@ -79,6 +87,9 @@ class Toolbox {
     }
     return true;
   }
+
+  static bool _streamed(Tool tool) =>
+      tool is BeginFileEditTool || tool is StreamFileContentTool;
 
   /// The main agent's tools.
   ToolSet main() => ToolSet([
@@ -107,12 +118,16 @@ class Toolbox {
           // `mcp__server` names all of a server's tools.
           (name.startsWith('mcp__') && tool.name.startsWith('${name}__')),
     );
+    bool agentAllows(Tool tool) =>
+        (agent.tools == null || named(tool, agent.tools!)) &&
+        !named(tool, agent.disallowedTools);
+    final mayStream = agentAllows(EditTool()) && agentAllows(WriteTool());
     return ToolSet([
       for (final tool in all)
         if (!_mainOnly.contains(tool.name) &&
             _offered(tool) &&
-            (agent.tools == null || named(tool, agent.tools!)) &&
-            !named(tool, agent.disallowedTools))
+            agentAllows(tool) &&
+            (!_streamed(tool) || mayStream))
           tool,
     ]);
   }

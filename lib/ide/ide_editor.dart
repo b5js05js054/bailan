@@ -3028,6 +3028,7 @@ class IdeEditorState extends State<IdeEditor> {
   /// Undo and Keep by each part of [agent], the active document's agent
   /// change; null without one.
   Widget? _agentHunkActions(IdeAgentDiff? agent) {
+    if (agent?.edit.isStreaming ?? false) return null;
     final changes = agent?.diff.model.mappings;
     if (agent == null || changes == null || changes.isEmpty) return null;
     final doc = widget.active;

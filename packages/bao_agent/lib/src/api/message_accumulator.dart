@@ -5,10 +5,11 @@ import '../util/json.dart';
 /// A content block of the answer, finished: its place in the message and
 /// the block as the API would have sent it whole.
 class FinishedBlock {
-  const FinishedBlock(this.index, this.block);
+  const FinishedBlock(this.index, this.block, {this.invalidInput = false});
 
   final int index;
   final Map<String, Object?> block;
+  final bool invalidInput;
 
   String get type => block['type'] as String? ?? '';
 }
@@ -93,11 +94,14 @@ class MessageAccumulator {
         final index = asInt(event['index']);
         final block = index == null ? null : _open.remove(index);
         if (block == null) return null;
+        var invalidInput = false;
         if (_json.remove(index) case final json?) {
-          block['input'] = _decodeInput(json.toString(), block['input']);
+          final decoded = _decodeInput(json.toString(), block['input']);
+          block['input'] = decoded.input;
+          invalidInput = !decoded.valid;
         }
         _done[index!] = block;
-        return FinishedBlock(index, block);
+        return FinishedBlock(index, block, invalidInput: invalidInput);
       case 'message_delta':
         final delta = asMap(event['delta']);
         stopReason = delta['stop_reason'] as String? ?? stopReason;
@@ -110,12 +114,24 @@ class MessageAccumulator {
     return null;
   }
 
-  static Map<String, Object?> _decodeInput(String json, Object? fallback) {
-    if (json.trim().isEmpty) return asMap(fallback);
+  static ({Map<String, Object?> input, bool valid}) _decodeInput(
+    String json,
+    Object? fallback,
+  ) {
+    if (json.isEmpty) {
+      if (fallback is Map) {
+        return (input: fallback.cast<String, Object?>(), valid: true);
+      }
+      return (input: const {}, valid: false);
+    }
     try {
-      return asMap(jsonDecode(json));
+      final decoded = jsonDecode(json);
+      if (decoded is Map) {
+        return (input: decoded.cast<String, Object?>(), valid: true);
+      }
+      return (input: const {}, valid: false);
     } on FormatException {
-      return {'_unparsed': json};
+      return (input: {'_unparsed': json}, valid: false);
     }
   }
 

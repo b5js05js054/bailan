@@ -56,7 +56,7 @@ void main() {
 
   /// What [files] tell, by path relative to the project.
   Map<String, RewindOutcome> outcomes(List<RewindFile> files) => {
-    for (final file in files) file.name: file.outcome,
+    for (final file in files) p.split(file.name).join('/'): file.outcome,
   };
 
   /// The pending changes, by path relative to the project.
@@ -75,6 +75,42 @@ void main() {
   });
 
   tearDown(() => temp.delete(recursive: true));
+
+  test(
+    'streamed changes refresh diffs but cannot be kept or undone mid-write',
+    () async {
+      final review = open();
+      final original = read('a.txt');
+      await review.before(path('a.txt'));
+      write('a.txt', 'partial');
+      await review.streamed(path('a.txt'), phase: 'delta', original: original);
+      expect(review.isWriting(path('a.txt')), isTrue);
+      expect(await review.original(path('a.txt'))!(), original);
+      expect(changesOf(review).keys, ['a.txt']);
+      await review.keep([path('a.txt')]);
+      await review.keepPart(path('a.txt'), 'partial');
+      await review.undo([path('a.txt')]);
+      expect(read('a.txt'), 'partial');
+      expect(await review.original(path('a.txt'))!(), original);
+      write('a.txt', 'finished');
+      await review.streamed(path('a.txt'), phase: 'commit', original: original);
+      expect(review.isWriting(path('a.txt')), isFalse);
+      await review.undo([path('a.txt')]);
+      expect(read('a.txt'), original);
+    },
+  );
+
+  test(
+    'stream abort ends a prepared edit even without a content call',
+    () async {
+      final review = open();
+      final original = read('a.txt');
+      await review.before(path('a.txt'));
+      await review.streamed(path('a.txt'), phase: 'abort', original: original);
+      expect(review.isWriting(path('a.txt')), isFalse);
+      expect(review.changes, isEmpty);
+    },
+  );
 
   test('lists what the agent edited, not what changed otherwise', () async {
     final review = open();
@@ -416,7 +452,7 @@ void main() {
         'a.txt': RewindOutcome.restore,
         'lib/c.txt': RewindOutcome.restore,
       });
-      expect(planned.firstWhere((f) => f.name == 'lib/c.txt').created, isTrue);
+      expect(planned.firstWhere((f) => p.split(f.name).join('/') == 'lib/c.txt').created, isTrue);
       // Only planned: nothing written.
       expect(read('a.txt'), 'one\n2\n3\n4\nfive\n');
 

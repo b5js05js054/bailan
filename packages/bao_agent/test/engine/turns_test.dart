@@ -60,6 +60,28 @@ void main() {
     expect(messages.every((m) => m['session_id'] != null), isTrue);
   });
 
+  for (final (model, cost) in [
+    ('gpt-5.4', null),
+    ('claude-opus-5-5', 0.0008),
+  ]) {
+    test('result reports the session and model cost for $model', () async {
+      h = await Harness.start(model: model, script: [Reply.text('Hello')]);
+      // Name the session locally so generating a title adds no usage.
+      await h.turn('/rename Cost test');
+      expect(h.lastResult['total_cost_usd'], 0);
+      expect(h.lastResult['modelUsage'], isEmpty);
+
+      await h.turn('Say hello');
+      final result = h.lastResult;
+      final usage = (result['modelUsage'] as Map)[model] as Map;
+      expect(usage['inputTokens'], 100);
+      expect(usage['outputTokens'], 20);
+      expect(result, contains('total_cost_usd'));
+      expect(usage, contains('costUSD'));
+      expect((result['total_cost_usd'], usage['costUSD']), (cost, cost));
+    });
+  }
+
   test(
     'the session file: a chain of lines as Claude Code writes them',
     () async {

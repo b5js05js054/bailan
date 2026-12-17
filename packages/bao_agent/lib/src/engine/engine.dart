@@ -271,6 +271,7 @@ class AgentEngine {
         gitBranch: branch,
       );
     }
+    await session.streamedEdits.recover();
     _mcpReady = session.mcp.start().catchError((Object _) {});
     session.scheduler.load();
     for (final file in session.memory) {
@@ -1464,9 +1465,12 @@ class AgentEngine {
   final DateTime _startedAt = DateTime.now();
 
   String _costReport() {
+    String price(num? cost) =>
+        cost == null ? 'unknown' : '\$${cost.toStringAsFixed(4)}';
+
     final elapsed = DateTime.now().difference(_startedAt);
     final lines = [
-      'Total cost:            \$${session.totalCost.toStringAsFixed(4)}',
+      'Total cost:            ${price(session.totalCost)}',
       'Total duration (wall): ${_duration(elapsed)}',
       'Usage by model:',
       for (final MapEntry(key: model, value: usage)
@@ -1475,7 +1479,7 @@ class AgentEngine {
             '${usage['outputTokens']} output, '
             '${usage['cacheReadInputTokens']} cache read, '
             '${usage['cacheCreationInputTokens']} cache write '
-            '(\$${(usage['costUSD'] ?? 0).toStringAsFixed(4)})',
+            '(${price(usage['costUSD'])})',
     ];
     return lines.join('\n');
   }

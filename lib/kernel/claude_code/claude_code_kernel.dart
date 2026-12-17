@@ -2422,6 +2422,7 @@ class ClaudeCodeKernel
 
   /// The hooks it has the CLI call back, around each edit of the agent's or
   /// a subagent's, for an [EditWatch].
+  static const _beforeStreamEdit = 'baocode-before-stream-edit';
   static const _beforeEdit = 'baocode-before-edit';
   static const _afterEdit = 'baocode-after-edit';
   static const _editTools = 'Edit|Write|MultiEdit|NotebookEdit';
@@ -2431,6 +2432,10 @@ class ClaudeCodeKernel
       {
         'matcher': _editTools,
         'hookCallbackIds': [_beforeEdit],
+      },
+      {
+        'matcher': 'BeginFileEdit',
+        'hookCallbackIds': [_beforeStreamEdit],
       },
     ],
     // Done, failed, or not let do.
@@ -2464,13 +2469,23 @@ class ClaudeCodeKernel
         !ClaudeTranslator.isPlanPath(path)) {
       final told = switch (request['callback_id']) {
         _beforeEdit => watch.beforeEdit(path),
+        _beforeStreamEdit => watch.beforeStreamEdit(path),
         _afterEdit => watch.afterEdit(path),
         _ => null,
       };
       try {
         await told?.timeout(_editWait);
-      } on Object {
-        // The edit goes on all the same.
+      } on Object catch (error) {
+        if (request['callback_id'] == _beforeEdit) {
+          _control?.respond(id, {
+            'hookSpecificOutput': {
+              'hookEventName': 'PreToolUse',
+              'permissionDecision': 'deny',
+              'permissionDecisionReason': '$error',
+            },
+          });
+          return;
+        }
       }
     }
     _control?.respond(id, const {});

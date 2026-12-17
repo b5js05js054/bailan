@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -438,14 +439,119 @@ class _Diff extends StatefulWidget {
 }
 
 class _DiffState extends State<_Diff> {
-  late DiffSides _sides = DiffSides(widget.item.lines);
+  static const _revealFrame = Duration(milliseconds: 16);
+  static const _minimumReveal = Duration(milliseconds: 650);
+  static const _maximumReveal = Duration(seconds: 4);
+
+  late DiffSides _sides;
+  late int _totalAddedCodeUnits;
+  int _revealedAddedCodeUnits = 0;
+  Duration _elapsed = Duration.zero;
+  Timer? _revealTimer;
+  bool _revealInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resetLines();
+  }
+
+  void _resetLines() {
+    _totalAddedCodeUnits = widget.item.lines
+        .where((line) => line.type == DiffLineType.added)
+        .fold(0, (sum, line) => sum + line.text.length + 1);
+    _revealedAddedCodeUnits = widget.item.streamed ? 0 : _totalAddedCodeUnits;
+    _elapsed = Duration.zero;
+    _sides = DiffSides(_visibleLines());
+  }
+
+  List<DiffLine> _visibleLines() {
+    var remaining = _revealedAddedCodeUnits;
+    final lines = <DiffLine>[];
+    for (final line in widget.item.lines) {
+      if (line.type != DiffLineType.added) {
+        lines.add(line);
+        continue;
+      }
+      if (remaining <= 0) continue;
+
+      var length = math.min(line.text.length, remaining).toInt();
+      if (length < line.text.length &&
+          length > 0 &&
+          line.text.codeUnitAt(length - 1) >= 0xd800 &&
+          line.text.codeUnitAt(length - 1) <= 0xdbff) {
+        length++;
+      }
+      lines.add(
+        DiffLine(line.type, line.lineNumber, line.text.substring(0, length)),
+      );
+      remaining -= line.text.length + 1;
+    }
+    return lines;
+  }
+
+  void _startReveal() {
+    _revealTimer?.cancel();
+    final disabled = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (!widget.item.streamed || disabled || _totalAddedCodeUnits == 0) {
+      _revealedAddedCodeUnits = _totalAddedCodeUnits;
+      _sides = DiffSides(_visibleLines());
+      return;
+    }
+
+    final milliseconds = (_totalAddedCodeUnits * 1000 / 1000).round().clamp(
+      _minimumReveal.inMilliseconds,
+      _maximumReveal.inMilliseconds,
+    );
+    final duration = Duration(milliseconds: milliseconds);
+    _revealTimer = Timer.periodic(_revealFrame, (timer) {
+      _elapsed += _revealFrame;
+      final progress = _elapsed.inMicroseconds / duration.inMicroseconds;
+      final shown = math
+          .min(_totalAddedCodeUnits, (_totalAddedCodeUnits * progress).floor())
+          .toInt();
+      if (shown != _revealedAddedCodeUnits) {
+        setState(() {
+          _revealedAddedCodeUnits = shown;
+          _sides = DiffSides(_visibleLines());
+        });
+      }
+      if (shown >= _totalAddedCodeUnits) {
+        timer.cancel();
+        _revealTimer = null;
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_revealInitialized) {
+      _revealInitialized = true;
+      _startReveal();
+    } else if (MediaQuery.maybeOf(context)?.disableAnimations == true &&
+        _revealTimer != null) {
+      _revealTimer?.cancel();
+      _revealTimer = null;
+      _revealedAddedCodeUnits = _totalAddedCodeUnits;
+      _sides = DiffSides(_visibleLines());
+    }
+  }
 
   @override
   void didUpdateWidget(_Diff oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.item.lines, widget.item.lines)) {
-      _sides = DiffSides(widget.item.lines);
+    if (!identical(oldWidget.item, widget.item)) {
+      _resetLines();
+      _revealInitialized = true;
+      _startReveal();
     }
+  }
+
+  @override
+  void dispose() {
+    _revealTimer?.cancel();
+    super.dispose();
   }
 
   @override

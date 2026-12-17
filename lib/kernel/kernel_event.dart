@@ -144,6 +144,24 @@ final class FileEdited extends KernelEvent {
   final FileOriginal? original;
 }
 
+/// A provisional real file edit, separate from chat and argument previews.
+final class FileEditStreaming extends KernelEvent {
+  const FileEditStreaming(
+    super.seq, {
+    required this.editId,
+    required this.path,
+    required this.phase,
+    required this.original,
+    this.previewOnly = false,
+  });
+  final String editId;
+  final String path;
+  final String phase;
+  final String? original;
+  final bool previewOnly;
+  bool get active => phase == 'begin' || phase == 'delta';
+}
+
 /// The agent wrote its plan, the file at [path]: not a change to review,
 /// a document to show.
 final class PlanWritten extends KernelEvent {

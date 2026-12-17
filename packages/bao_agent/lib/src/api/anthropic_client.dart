@@ -268,10 +268,13 @@ class AnthropicClient implements ModelClient {
             final error = json['error'];
             final kind = error is Map ? '${error['type']}' : 'error';
             final message = error is Map ? '${error['message']}' : '$error';
+            final code = error is Map ? error['code'] as String? : null;
             throw ApiError(
               message,
               type: kind,
-              retryable: _retryableType(kind),
+              code: code,
+              retryable: code != 'session_turn_limit_exceeded' &&
+                  _retryableType(kind),
               requestId: requestId,
             );
           }
@@ -345,12 +348,14 @@ class AnthropicClient implements ModelClient {
   ) {
     String message = body.trim();
     String? type;
+    String? code;
     try {
       final json = jsonDecode(body);
       if (json is Map && json['error'] is Map) {
         final error = json['error'] as Map;
         message = '${error['message'] ?? message}';
         type = error['type'] as String?;
+        code = error['code'] as String?;
       }
     } on FormatException {
       // Not JSON: the text as it came (a gateway's page, say).
@@ -367,7 +372,9 @@ class AnthropicClient implements ModelClient {
       },
     };
     final shouldRetry = headers.value('x-should-retry');
-    final retryable = switch (shouldRetry) {
+    final retryable = code == 'session_turn_limit_exceeded'
+        ? false
+        : switch (shouldRetry) {
       'true' => true,
       'false' => false,
       _ =>
@@ -381,6 +388,7 @@ class AnthropicClient implements ModelClient {
       message,
       status: status,
       type: type,
+      code: code,
       retryable: retryable,
       retryAfter: retryAfter,
       requestId: requestId,

@@ -44,15 +44,16 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(find.text('GitHub'), findsNothing);
     expect(
       find.text('github.com/baocode-dev/baocode · 免费开源，GPL-3.0 许可证'),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(find.text('去 GitHub 点 Star'), findsOneWidget);
+    expect(find.text('去 GitHub 点 Star'), findsNothing);
     expect(find.text('bailan.08879.cn'), findsOneWidget);
     expect(find.textContaining('BaoCode'), findsNothing);
-    expect(find.text('更新日志'), findsOneWidget);
-    expect(find.text('反馈问题'), findsOneWidget);
+    expect(find.text('更新日志'), findsNothing);
+    expect(find.text('反馈问题'), findsNothing);
     expect(find.text('设备 ID'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -97,11 +98,7 @@ void main() {
     expect(find.text('复制'), findsOneWidget);
   });
 
-  test('its links', () {
+  test('its website link', () {
     expect(AboutSettingsPage.website, Uri.parse('https://bailan.08879.cn/'));
-    expect(
-      AboutSettingsPage.issues,
-      Uri.parse('https://github.com/baocode-dev/baocode/issues'),
-    );
   });
 }

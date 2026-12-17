@@ -94,6 +94,943 @@ void expectSequentialContentBlocks(List<SseEvent> events) {
 const streamReq = '{"stream":true}';
 
 void main() {
+  group('live tool input previews', () {
+    String chunk(
+      Map<String, Object?> delta, {
+      String? finish,
+      Map<String, Object?>? usage,
+    }) =>
+        'data: ${jsonEncode({
+          'id': 'c1',
+          'model': 'm',
+          'choices': [
+            {'index': 0, 'delta': delta, 'finish_reason': finish},
+          ],
+          'usage': ?usage,
+        })}';
+
+    Map<String, Object?> call(
+      String arguments, {
+      int index = 0,
+      String? id,
+      String? name,
+    }) => {
+      'index': index,
+      'id': ?id,
+      'type': 'function',
+      'function': {'name': ?name, 'arguments': arguments},
+    };
+
+    List<SseEvent> convert(
+      OpenAIChatResponseTranslator translator,
+      String line,
+    ) => [for (final raw in translator.convert(line)) ?parseEvent(raw)];
+
+    test(
+      'argument fragments are visible before canonical input is released',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        const first = '{"file_path":"a.dart","content":"hello';
+        const second = r'\nworld"}';
+        final initial = convert(
+          translator,
+          chunk({
+            'tool_calls': [call(first, id: 'call_write', name: 'Write')],
+          }),
+        );
+        expect(countByType(initial, 'tool_input_preview'), 1);
+        final preview = firstOfType(initial, 'tool_input_preview').payload;
+        expect(preview.get('tool_use_id').string, 'call_write');
+        expect(preview.get('name').string, 'Write');
+        expect(preview.get('index').integer, 0);
+        expect(preview.get('partial_json').string, first);
+        expect(deltasOfType(initial, 'input_json_delta'), isEmpty);
+        final continued = convert(
+          translator,
+          chunk({
+            'tool_calls': [call(second)],
+          }),
+        );
+        expect(
+          firstOfType(
+            continued,
+            'tool_input_preview',
+          ).payload.get('partial_json').string,
+          second,
+        );
+        expect(countByType(continued, 'content_block_start'), 0);
+        final finished = convert(translator, chunk({}, finish: 'tool_calls'));
+        expect(countByType(finished, 'tool_input_preview'), 0);
+        expect(
+          deltasOfType(
+            finished,
+            'input_json_delta',
+          ).single.payload.get('delta.partial_json').string,
+          first + second,
+        );
+        final done = convert(translator, 'data: [DONE]');
+        expectSequentialContentBlocks([
+          ...initial,
+          ...continued,
+          ...finished,
+          ...done,
+        ]);
+        expect(lastStopReason(done), 'tool_use');
+      },
+    );
+
+    test('prepared file content emits executable deltas before completion', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      final initial = convert(
+        translator,
+        chunk({
+          'tool_calls': [
+            call(
+              r'{"content":"hello',
+              id: 'call_stream',
+              name: 'StreamFileContent',
+            ),
+          ],
+        }),
+      );
+      expect(
+        deltasOfType(
+          initial,
+          'input_json_delta',
+        ).map((e) => e.payload.get('delta.partial_json').string).join(),
+        r'{"content":"hello',
+      );
+      final next = convert(
+        translator,
+        chunk({
+          'tool_calls': [call(r'\nworld"}')],
+        }),
+      );
+      expect(
+        deltasOfType(
+          next,
+          'input_json_delta',
+        ).map((e) => e.payload.get('delta.partial_json').string).join(),
+        r'\nworld"}',
+      );
+      final end = convert(translator, chunk({}, finish: 'tool_calls'));
+      expect(
+        deltasOfType(end, 'input_json_delta'),
+        isEmpty,
+        reason: 'finalization must not repeat or repair the streamed content',
+      );
+    });
+
+    test(
+      'parallel previews reuse eventual block indices without opening blocks',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final events = convert(
+          translator,
+          chunk({
+            'content': 'Preparing files.',
+            'tool_calls': [
+              call('{"content":"a"}', id: 'call_a', name: 'Write'),
+              call('{"new_string":"b"}', index: 1, id: 'call_b', name: 'Edit'),
+            ],
+          }),
+        );
+        final previews = events
+            .where((e) => e.type == 'tool_input_preview')
+            .toList();
+        expect(previews, hasLength(2));
+        expect(previews[0].payload.get('index').integer, 1);
+        expect(previews[1].payload.get('index').integer, 2);
+        expect(toolUseStarts(events), hasLength(1));
+        final finished = [
+          ...events,
+          ...convert(translator, chunk({}, finish: 'tool_calls')),
+          ...convert(translator, 'data: [DONE]'),
+        ];
+        expectSequentialContentBlocks(finished);
+        final starts = toolUseStarts(finished);
+        expect(starts[1].payload.get('index').integer, 2);
+        expect(starts[1].payload.get('content_block.id').string, 'call_b');
+      },
+    );
+
+    test(
+      'arguments received before identity are previewed once identity arrives',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final early = convert(
+          translator,
+          chunk({
+            'tool_calls': [call('{"content":"buffered', name: 'Write')],
+          }),
+        );
+        expect(countByType(early, 'tool_input_preview'), 0);
+        final identified = convert(
+          translator,
+          chunk({
+            'tool_calls': [call('"}', id: 'call_late')],
+          }),
+        );
+        expect(
+          firstOfType(
+            identified,
+            'tool_input_preview',
+          ).payload.get('partial_json').string,
+          '{"content":"buffered"}',
+        );
+        expect(
+          countByType(
+            convert(translator, chunk({}, finish: 'tool_calls')),
+            'tool_input_preview',
+          ),
+          0,
+        );
+      },
+    );
+
+    test(
+      'single quoted arguments are still repaired only as a complete input',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final preview = convert(
+          translator,
+          chunk({
+            'tool_calls': [
+              call("{'content':'hel", id: 'call_write', name: 'Write'),
+            ],
+          }),
+        );
+        expect(
+          firstOfType(
+            preview,
+            'tool_input_preview',
+          ).payload.get('partial_json').string,
+          "{'content':'hel",
+        );
+        final finished = convert(
+          translator,
+          chunk({
+            'tool_calls': [call("lo'}")],
+          }, finish: 'tool_calls'),
+        );
+        expect(
+          deltasOfType(
+            finished,
+            'input_json_delta',
+          ).single.payload.get('delta.partial_json').string,
+          '{"content":"hello"}',
+        );
+      },
+    );
+
+    test('sideband input cannot synthesize an executable tool call', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      final events = convert(
+        translator,
+        chunk({
+          'tool_call_previews': [
+            call(
+              '{"content":"unvalidated"}',
+              index: 3,
+              id: 'call_preview',
+              name: 'Write',
+            ),
+          ],
+        }),
+      );
+      expect(countByType(events, 'tool_input_preview'), 1);
+      final preview = firstOfType(events, 'tool_input_preview').payload;
+      expect(preview.get('index').integer, 0);
+      expect(preview.get('tool_use_id').string, 'call_preview');
+      expect(preview.get('name').string, 'Write');
+      expect(preview.get('partial_json').string, '{"content":"unvalidated"}');
+      final completed = [...events, ...convert(translator, 'data: [DONE]')];
+      expect(toolUseStarts(completed), isEmpty);
+      expect(deltasOfType(completed, 'input_json_delta'), isEmpty);
+      expect(lastStopReason(completed), 'end_turn');
+    });
+
+    test(
+      'sideband and final canonical input do not duplicate the proposal',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        convert(
+          translator,
+          chunk({
+            'tool_calls': [call('', id: 'call_write', name: 'Write')],
+          }),
+        );
+        const first = '{"content":"pre';
+        const second = 'view"}';
+        final a = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(first, id: 'call_write', name: 'Write'),
+            ],
+          }),
+        );
+        final b = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(second, id: 'call_write', name: 'Write'),
+            ],
+          }),
+        );
+        expect(
+          firstOfType(
+            a,
+            'tool_input_preview',
+          ).payload.get('partial_json').string,
+          first,
+        );
+        expect(
+          firstOfType(
+            b,
+            'tool_input_preview',
+          ).payload.get('partial_json').string,
+          second,
+        );
+        final finished = convert(
+          translator,
+          chunk({
+            'tool_calls': [call(first + second)],
+          }, finish: 'tool_calls'),
+        );
+        expect(countByType(finished, 'tool_input_preview'), 0);
+        expect(
+          deltasOfType(
+            finished,
+            'input_json_delta',
+          ).single.payload.get('delta.partial_json').string,
+          first + second,
+        );
+      },
+    );
+
+    for (final metadata in ['id', 'name']) {
+      test('sideband buffers fragments until late $metadata arrives', () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final early = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(
+                '{"content":"buffered',
+                id: metadata == 'id' ? null : 'call_late',
+                name: metadata == 'name' ? null : 'Write',
+              ),
+            ],
+          }),
+        );
+        expect(countByType(early, 'tool_input_preview'), 0);
+        final identified = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(
+                '"}',
+                id: metadata == 'id' ? 'call_late' : null,
+                name: metadata == 'name' ? 'Write' : null,
+              ),
+            ],
+          }),
+        );
+        expect(countByType(identified, 'tool_input_preview'), 1);
+        final preview = firstOfType(identified, 'tool_input_preview').payload;
+        expect(preview.get('partial_json').string, '{"content":"buffered"}');
+        expect(preview.get('tool_use_id').string, 'call_late');
+        expect(preview.get('name').string, 'Write');
+        final repeated = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [call('', id: 'call_late', name: 'Write')],
+          }),
+        );
+        expect(countByType(repeated, 'tool_input_preview'), 0);
+        final completed = [
+          ...early,
+          ...identified,
+          ...repeated,
+          ...convert(translator, 'data: [DONE]'),
+        ];
+        expect(toolUseStarts(completed), isEmpty);
+        expect(deltasOfType(completed, 'input_json_delta'), isEmpty);
+        expect(lastStopReason(completed), 'end_turn');
+      });
+    }
+
+    test('raw arguments also wait for a late name before previewing', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      final early = convert(
+        translator,
+        chunk({
+          'tool_calls': [call('{"content":"late', id: 'call_late')],
+        }),
+      );
+      expect(countByType(early, 'tool_input_preview'), 0);
+      final identified = convert(
+        translator,
+        chunk({
+          'tool_calls': [call('"}', name: 'Write')],
+        }),
+      );
+      expect(countByType(identified, 'tool_input_preview'), 1);
+      expect(
+        firstOfType(
+          identified,
+          'tool_input_preview',
+        ).payload.get('partial_json').string,
+        '{"content":"late"}',
+      );
+      final completed = [
+        ...early,
+        ...identified,
+        ...convert(translator, 'data: [DONE]'),
+      ];
+      expectSequentialContentBlocks(completed);
+      expect(deltasOfType(completed, 'input_json_delta'), hasLength(1));
+    });
+
+    test('sideband-only identity is reused by the later canonical block', () {
+      final translator = OpenAIChatResponseTranslator({
+        'stream': true,
+        'tools': [
+          {
+            'name': 'Write',
+            'input_schema': {'type': 'object'},
+          },
+        ],
+      });
+      final previewed = convert(
+        translator,
+        chunk({
+          'tool_call_previews': [
+            call('{"content":"draft"}', id: 'call:write/1', name: '__write'),
+          ],
+        }),
+      );
+      expect(countByType(previewed, 'tool_input_preview'), 1);
+      final preview = firstOfType(previewed, 'tool_input_preview').payload;
+      expect(preview.get('index').integer, 0);
+      expect(preview.get('tool_use_id').string, 'call_write_1');
+      expect(preview.get('name').string, 'Write');
+      expect(toolUseStarts(previewed), isEmpty);
+      final canonical = convert(
+        translator,
+        chunk({
+          'tool_calls': [
+            call('{"content":"validated"}', id: 'call:write/1', name: 'WRITE'),
+          ],
+        }, finish: 'tool_calls'),
+      );
+      expect(countByType(canonical, 'tool_input_preview'), 0);
+      final start = toolUseStarts(canonical).single.payload;
+      expect(start.get('index').integer, 0);
+      expect(start.get('content_block.id').string, 'call_write_1');
+      expect(start.get('content_block.name').string, 'Write');
+      expect(
+        deltasOfType(
+          canonical,
+          'input_json_delta',
+        ).single.payload.get('delta.partial_json').string,
+        '{"content":"validated"}',
+      );
+      final completed = [
+        ...previewed,
+        ...canonical,
+        ...convert(translator, 'data: [DONE]'),
+      ];
+      expectSequentialContentBlocks(completed);
+      expect(lastStopReason(completed), 'tool_use');
+    });
+
+    test(
+      'sideband arguments never leak into canonical metadata-only input',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final previewed = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(
+                '{"content":"unvalidated"}',
+                id: 'call_write',
+                name: 'Write',
+              ),
+            ],
+          }),
+        );
+        expect(countByType(previewed, 'tool_input_preview'), 1);
+        final canonical = convert(
+          translator,
+          chunk({
+            'tool_calls': [call('', id: 'call_write', name: 'Write')],
+          }),
+        );
+        expect(toolUseStarts(canonical), hasLength(1));
+        final completed = [
+          ...previewed,
+          ...canonical,
+          ...convert(translator, 'data: [DONE]'),
+        ];
+        expect(deltasOfType(completed, 'input_json_delta'), isEmpty);
+        expectSequentialContentBlocks(completed);
+        expect(lastStopReason(completed), 'tool_use');
+      },
+    );
+
+    test(
+      'parallel sideband previews reserve indices until canonical starts',
+      () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final initial = convert(
+          translator,
+          chunk({
+            'content': 'Preparing files.',
+            'tool_calls': [call('', id: 'call_a', name: 'Write')],
+            'tool_call_previews': [
+              call('{"content":"a"}', id: 'call_a', name: 'Write'),
+              call('{"new_string":"b"}', index: 1, id: 'call_b', name: 'Edit'),
+            ],
+          }),
+        );
+        final previews = initial
+            .where((event) => event.type == 'tool_input_preview')
+            .toList();
+        expect(previews, hasLength(2));
+        expect(previews[0].payload.get('index').integer, 1);
+        expect(previews[1].payload.get('index').integer, 2);
+        expect(toolUseStarts(initial), hasLength(1));
+        final canonical = convert(
+          translator,
+          chunk({
+            'tool_calls': [
+              call('{"content":"a"}'),
+              call('{"new_string":"b"}', index: 1, id: 'call_b', name: 'Edit'),
+            ],
+          }, finish: 'tool_calls'),
+        );
+        expect(countByType(canonical, 'tool_input_preview'), 0);
+        final secondStart = toolUseStarts(canonical).single.payload;
+        expect(secondStart.get('index').integer, 2);
+        expect(secondStart.get('content_block.id').string, 'call_b');
+        expect(deltasOfType(canonical, 'input_json_delta'), hasLength(2));
+        final completed = [
+          ...initial,
+          ...canonical,
+          ...convert(translator, 'data: [DONE]'),
+        ];
+        expectSequentialContentBlocks(completed);
+        expect(lastStopReason(completed), 'tool_use');
+      },
+    );
+
+    test('raw previews ignore later sideband fragments from the same call', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      const first = '{"content":"pre';
+      const second = 'view"}';
+      final raw = convert(
+        translator,
+        chunk({
+          'tool_calls': [call(first, id: 'call_write', name: 'Write')],
+        }),
+      );
+      final sideband = convert(
+        translator,
+        chunk({
+          'tool_call_previews': [call(first, id: 'call_write', name: 'Write')],
+        }),
+      );
+      expect(countByType(sideband, 'tool_input_preview'), 0);
+      final continued = convert(
+        translator,
+        chunk({
+          'tool_calls': [call(second)],
+        }, finish: 'tool_calls'),
+      );
+      expect(
+        firstOfType(
+          continued,
+          'tool_input_preview',
+        ).payload.get('partial_json').string,
+        second,
+      );
+      final completed = [
+        ...raw,
+        ...sideband,
+        ...continued,
+        ...convert(translator, 'data: [DONE]'),
+      ];
+      expect(
+        completed
+            .where((event) => event.type == 'tool_input_preview')
+            .map((event) => event.payload.get('partial_json').string)
+            .join(),
+        '{"content":"preview"}',
+      );
+      expect(deltasOfType(completed, 'input_json_delta'), hasLength(1));
+      expectSequentialContentBlocks(completed);
+    });
+
+    test('raw and sideband arguments in one delta preview only once', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      final events = convert(
+        translator,
+        chunk({
+          'tool_calls': [
+            call('{"content":"once"}', id: 'call_write', name: 'Write'),
+          ],
+          'tool_call_previews': [
+            call('{"content":"once"}', id: 'call_write', name: 'Write'),
+          ],
+        }, finish: 'tool_calls'),
+      );
+      expect(countByType(events, 'tool_input_preview'), 1);
+      expect(deltasOfType(events, 'input_json_delta'), hasLength(1));
+    });
+
+    for (final metadata in ['id', 'name']) {
+      test('conflicting sideband $metadata cannot poison raw previews', () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        convert(
+          translator,
+          chunk({
+            'tool_calls': [call('', id: 'call_write', name: 'Write')],
+          }),
+        );
+        final rejected = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(
+                '{"content":"wrong"}',
+                id: metadata == 'id' ? 'call_other' : 'call_write',
+                name: metadata == 'name' ? 'Edit' : 'Write',
+              ),
+            ],
+          }),
+        );
+        expect(countByType(rejected, 'tool_input_preview'), 0);
+        final raw = convert(
+          translator,
+          chunk({
+            'tool_calls': [call('{"content":"correct"}')],
+          }, finish: 'tool_calls'),
+        );
+        expect(
+          firstOfType(
+            raw,
+            'tool_input_preview',
+          ).payload.get('partial_json').string,
+          '{"content":"correct"}',
+        );
+        expect(deltasOfType(raw, 'input_json_delta'), hasLength(1));
+      });
+
+      for (final parallel in [false, true]) {
+        test(
+          'raw identity conflict in $metadata fails closed (parallel $parallel)',
+          () {
+            final translator = OpenAIChatResponseTranslator(streamReq);
+            final index = parallel ? 1 : 0;
+            final initial = convert(
+              translator,
+              chunk({
+                'tool_calls': [
+                  if (parallel) call('{}', id: 'call_a', name: 'Read'),
+                  call(
+                    '{"content":"ready"}',
+                    index: index,
+                    id: 'call_b',
+                    name: 'Write',
+                  ),
+                ],
+              }),
+            );
+            expect(
+              countByType(initial, 'tool_input_preview'),
+              parallel ? 2 : 1,
+            );
+            final rejected = convert(
+              translator,
+              chunk({
+                'tool_calls': [
+                  call(
+                    'WRONG',
+                    index: index,
+                    id: metadata == 'id' ? 'call_other' : 'call_b',
+                    name: metadata == 'name' ? 'Edit' : 'Write',
+                  ),
+                ],
+              }),
+            );
+            expect(rejected.map((event) => event.type), ['error']);
+            expect(translator.failure, isNotNull);
+            expect(convert(translator, 'data: [DONE]'), isEmpty);
+            expect(
+              convert(
+                translator,
+                chunk({
+                  'tool_calls': [call('{}')],
+                }, finish: 'tool_calls'),
+              ),
+              isEmpty,
+            );
+            expect(
+              deltasOfType([...initial, ...rejected], 'input_json_delta'),
+              isEmpty,
+            );
+          },
+        );
+      }
+
+      test('canonical $metadata mismatch drops sideband preview identity', () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final initial = convert(
+          translator,
+          chunk({
+            'tool_calls': [call('{}', id: 'call_a', name: 'Read')],
+            'tool_call_previews': [
+              call(
+                '{"content":"draft"}',
+                index: 1,
+                id: 'call_b',
+                name: 'Write',
+              ),
+            ],
+          }),
+        );
+        expect(countByType(initial, 'tool_input_preview'), 2);
+        final canonical = convert(
+          translator,
+          chunk({
+            'tool_calls': [
+              call(
+                '{"content":"validated"}',
+                index: 1,
+                id: metadata == 'id' ? 'call_other' : 'call_b',
+                name: metadata == 'name' ? 'Edit' : 'Write',
+              ),
+            ],
+          }, finish: 'tool_calls'),
+        );
+        expect(countByType(canonical, 'tool_input_preview'), 1);
+        final canonicalPreviews = canonical
+            .where((event) => event.type == 'tool_input_preview')
+            .toList();
+        expect(
+          canonicalPreviews.last.payload.get('tool_use_id').string,
+          metadata == 'id' ? 'call_other' : 'call_b',
+        );
+        expect(
+          canonicalPreviews.last.payload.get('name').string,
+          metadata == 'name' ? 'Edit' : 'Write',
+        );
+        expect(
+          canonicalPreviews.last.payload.get('partial_json').string,
+          '{"content":"validated"}',
+        );
+        final start = toolUseStarts(canonical).single.payload;
+        expect(
+          start.get('content_block.id').string,
+          metadata == 'id' ? 'call_other' : 'call_b',
+        );
+        expect(
+          start.get('content_block.name').string,
+          metadata == 'name' ? 'Edit' : 'Write',
+        );
+        expect(start.get('index').integer, 1);
+        final validatedDeltas = deltasOfType(
+          canonical,
+          'input_json_delta',
+        ).where((event) => event.payload.get('index').integer == 1).toList();
+        expect(
+          validatedDeltas,
+          hasLength(1),
+          reason: 'the canonical call has one complete input delta',
+        );
+        expect(
+          validatedDeltas.single.payload.get('delta.partial_json').string,
+          '{"content":"validated"}',
+        );
+        final completed = [
+          ...initial,
+          ...canonical,
+          ...convert(translator, 'data: [DONE]'),
+        ];
+        expectSequentialContentBlocks(completed);
+        expect(lastStopReason(completed), 'tool_use');
+      });
+
+      test('sideband-only preview rejects a conflicting later $metadata', () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        final initial = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call('{"content":"pre', id: 'call_write', name: 'Write'),
+            ],
+          }),
+        );
+        expect(countByType(initial, 'tool_input_preview'), 1);
+        final rejected = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call(
+                'WRONG',
+                id: metadata == 'id' ? 'call_other' : 'call_write',
+                name: metadata == 'name' ? 'Edit' : 'Write',
+              ),
+            ],
+          }),
+        );
+        expect(countByType(rejected, 'tool_input_preview'), 0);
+        final continued = convert(
+          translator,
+          chunk({
+            'tool_call_previews': [call('view"}')],
+          }),
+        );
+        expect(countByType(continued, 'tool_input_preview'), 0);
+        final completed = [
+          ...initial,
+          ...rejected,
+          ...continued,
+          ...convert(translator, 'data: [DONE]'),
+        ];
+        expect(toolUseStarts(completed), isEmpty);
+        expect(deltasOfType(completed, 'input_json_delta'), isEmpty);
+        expect(lastStopReason(completed), 'end_turn');
+      });
+    }
+
+    for (final terminal in ['finish reason', 'message stop', 'done']) {
+      test('previews cannot resume after $terminal', () {
+        final translator = OpenAIChatResponseTranslator(streamReq);
+        convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call('{"content":"partial', id: 'call_write', name: 'Write'),
+            ],
+          }),
+        );
+        final stopped = convert(
+          translator,
+          terminal == 'done'
+              ? 'data: [DONE]'
+              : chunk(
+                  {},
+                  finish: 'stop',
+                  usage: terminal == 'message stop'
+                      ? {'prompt_tokens': 1, 'completion_tokens': 1}
+                      : null,
+                ),
+        );
+        expect(countByType(stopped, 'tool_input_preview'), 0);
+        for (final source in ['tool_calls', 'tool_call_previews']) {
+          final late = convert(
+            translator,
+            chunk({
+              source: [
+                call('{"content":"late"}', id: 'call_late', name: 'Edit'),
+              ],
+            }),
+          );
+          expect(late, isEmpty);
+        }
+        final completed = [...stopped, ...convert(translator, 'data: [DONE]')];
+        expect(toolUseStarts(completed), isEmpty);
+        expect(deltasOfType(completed, 'input_json_delta'), isEmpty);
+        expect(lastStopReason(completed), 'end_turn');
+      });
+    }
+
+    test('terminal errors cannot finalize sideband input', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      convert(
+        translator,
+        chunk({
+          'tool_calls': [call('', id: 'call_write', name: 'Write')],
+        }),
+      );
+      final events = convert(
+        translator,
+        chunk({
+          'tool_call_previews': [
+            call('{"content":"partial', id: 'call_write', name: 'Write'),
+          ],
+        }),
+      );
+      expect(countByType(events, 'tool_input_preview'), 1);
+      expect(
+        convert(
+          translator,
+          'data: {"error":{"message":"interrupted"}}',
+        ).single.type,
+        'error',
+      );
+      expect(convert(translator, 'data: [DONE]'), isEmpty);
+      expect(
+        convert(
+          translator,
+          chunk({
+            'tool_call_previews': [
+              call('late', id: 'call_write', name: 'Write'),
+            ],
+          }),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('preserves terminal turn-limit error details for Anthropic clients', () {
+      final translator = OpenAIChatResponseTranslator(streamReq);
+      final events = convert(
+        translator,
+        'data: ${jsonEncode({
+          'error': {'type': 'api_error', 'code': 'session_turn_limit_exceeded', 'message': 'This conversation has reached 100 model turns.'},
+        })}',
+      );
+
+      final error = firstOfType(events, 'error').payload.get('error');
+      expect(error.get('type').string, 'api_error');
+      expect(error.get('code').string, 'session_turn_limit_exceeded');
+      expect(
+        error.get('message').string,
+        'This conversation has reached 100 model turns.',
+      );
+      expect(convert(translator, 'data: [DONE]'), isEmpty);
+    });
+
+    test('preserves OpenAI error type and code for non-terminal errors', () {
+      final events = convert(
+        OpenAIChatResponseTranslator(streamReq),
+        'data: {"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"slow down"}}',
+      );
+
+      final error = firstOfType(events, 'error').payload.get('error');
+      expect(error.get('type').string, 'rate_limit_error');
+      expect(error.get('code').string, 'rate_limit_exceeded');
+      expect(error.get('message').string, 'slow down');
+    });
+
+    test('legacy message-only error remains api_error without code', () {
+      final events = convert(
+        OpenAIChatResponseTranslator(streamReq),
+        'data: {"error":{"message":"interrupted"}}',
+      );
+
+      final error = firstOfType(events, 'error').payload.get('error');
+      expect(error.get('type').string, 'api_error');
+      expect(error.get('message').string, 'interrupted');
+      expect(error.get('code').exists, isFalse);
+    });
+  });
+
   test('late usage-only chunk does not emit after message_stop', () {
     final events = runStream(streamReq, [
       '{"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',

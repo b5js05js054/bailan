@@ -79,6 +79,8 @@ bool FlutterWindow::OnCreate() {
 
   // The channel build's login window (see lib/channel/account/).
   login_window_ = std::make_unique<LoginWindow>(messenger, GetHandle());
+  video_preview_ = std::make_unique<LoginWindow>(
+      messenger, GetHandle(), "baocode/video_preview");
 
   HostView(messenger, flutter_controller_->view()->GetNativeWindow(),
            "baocode/window", "baocode/drop");
@@ -118,6 +120,7 @@ void FlutterWindow::OnDestroy() {
     attention_->DetachWindows();
   }
   stash_ = nullptr;
+  video_preview_ = nullptr;
   login_window_ = nullptr;
   app_windows_ = nullptr;
   ReleaseView();

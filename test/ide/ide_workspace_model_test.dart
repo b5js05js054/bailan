@@ -8,6 +8,7 @@ import 'package:baocode/ide/file_service.dart';
 import 'package:baocode/ide/file_views.dart';
 import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:baocode/ide/ide_workspace.dart';
+import 'package:baocode/platform/unsaved_files.dart';
 import 'package:baocode/ide/lsp/lsp_protocol.dart';
 import 'package:path/path.dart' as p;
 
@@ -52,9 +53,54 @@ class _FakeIdeFileService with ReadWriteOnlyFiles implements IdeFileService {
 }
 
 void main() {
-  final root = p.join(p.separator, 'virtual-project');
+  final root = p.absolute(p.join(p.separator, 'virtual-project'));
   final first = p.join(root, 'first.txt');
   final second = p.join(root, 'second.txt');
+
+  test(
+    'unsaved local editors are discoverable until saved or closed',
+    () async {
+      final files = _FakeIdeFileService({first: 'one'});
+      final workspace = IdeWorkspace(root, files: files);
+      await workspace.open(first);
+      expect(UnsavedFiles.contains(first), isFalse);
+      workspace.edit(first, 'mine');
+      expect(UnsavedFiles.contains(first), isTrue);
+      await workspace.save(workspace.active!);
+      expect(UnsavedFiles.contains(first), isFalse);
+      workspace.edit(first, 'mine again');
+      expect(UnsavedFiles.contains(first), isTrue);
+      workspace.dispose();
+      expect(UnsavedFiles.contains(first), isFalse);
+    },
+  );
+
+  test(
+    'continuous writes refresh clean editors before the stream ends',
+    () async {
+      final files = _FakeIdeFileService({first: 'one'});
+      final events = StreamController<void>();
+      final workspace = IdeWorkspace(
+        root,
+        files: files,
+        watch: (_) => events.stream,
+      );
+      addTearDown(() async {
+        workspace.dispose();
+        await events.close();
+      });
+      await workspace.open(first);
+      files.reads.clear();
+      for (var i = 0; i < 8; i++) {
+        files.contents[first] = 'fragment $i';
+        events.add(null);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      expect(files.reads.length, greaterThanOrEqualTo(2));
+      expect(workspace.active!.text, isNot('one'));
+      expect(workspace.active!.dirty, isFalse);
+    },
+  );
 
   test(
     'open retains the exact BOM, mixed endings, and initial baseline',
@@ -119,7 +165,7 @@ void main() {
           (watches[directory] = StreamController<void>()).stream,
     );
     addTearDown(workspace.dispose);
-    const settle = Duration(milliseconds: 150);
+    const settle = Duration(milliseconds: 300);
 
     await workspace.open(first);
     await workspace.open(second);

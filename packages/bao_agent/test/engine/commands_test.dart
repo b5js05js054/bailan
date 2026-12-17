@@ -124,6 +124,32 @@ void main() {
       expect(security, contains('security'));
     });
 
+    test('/cost shows unknown prices alongside known model costs', () async {
+      h = await Harness.start(
+        model: 'gpt-5.4',
+        script: [Reply.text('Hi'), Reply.text('Hello')],
+      );
+      await h.turn('/rename Cost test');
+      await h.turn('First');
+      await h.turn('/model claude-opus-5-5');
+      await h.turn('Second');
+      await h.turn('/cost');
+      final lines = said().last.split('\n');
+      expect(lines.first, endsWith('unknown'));
+      expect(
+        lines.singleWhere((l) => l.contains('gpt-5.4')),
+        endsWith('(unknown)'),
+      );
+      expect(
+        lines.singleWhere((l) => l.contains('claude-opus-5-5')),
+        endsWith(r'($0.0008)'),
+      );
+      expect(
+        (await h.request('get_usage'))['session'],
+        containsPair('total_cost_usd', isNull),
+      );
+    });
+
     test(
       '/usage (as /cost), /context and the settings answer at once',
       () async {
@@ -225,6 +251,70 @@ void main() {
       expect(
         jsonEncode(h.model.turns.last.body['messages']),
         contains('Big talk.'),
+      );
+    });
+
+    test('a session turn limit is recovered by compaction', () async {
+      h = await Harness.start(
+        script: [
+          Reply.failing(
+            const ApiError(
+              'This conversation has reached the session turn limit.',
+              status: 400,
+              type: 'api_error',
+              code: 'session_turn_limit_exceeded',
+            ),
+          ),
+          Reply.text('<summary>Continue from the request.</summary>'),
+          Reply.text('Recovered after compaction.'),
+        ],
+      );
+
+      await h.turn('Continue the request');
+
+      expect(h.lastResult['subtype'], 'success');
+      expect(h.lastResult['result'], 'Recovered after compaction.');
+      expect(
+        h.of('system', 'compact_boundary').single['compact_metadata'],
+        containsPair('trigger', 'auto'),
+      );
+      expect(h.model.turns, hasLength(3));
+      expect(
+        jsonEncode(h.model.turns.last.body['messages']),
+        contains('Continue from the request.'),
+      );
+    });
+
+    test('a turn limit while summarizing remains an error', () async {
+      late Harness local;
+      final firstPartyModel = FakeModel([
+        Reply.failing(
+          const ApiError(
+            'first session turn limit',
+            type: 'api_error',
+            code: 'session_turn_limit_exceeded',
+          ),
+        ),
+        Reply.failing(
+          const ApiError(
+            'summary session turn limit',
+            type: 'api_error',
+            code: 'session_turn_limit_exceeded',
+          ),
+        ),
+      ]);
+      local = await Harness.start(client: firstPartyModel);
+      h = local;
+
+      await h.turn('Continue the request');
+
+      expect(h.lastResult['is_error'], isTrue);
+      expect(h.lastResult['result'], contains('summary session turn limit'));
+      expect(h.of('system', 'compact_boundary'), isEmpty);
+      expect(firstPartyModel.requests, hasLength(3));
+      expect(
+        firstPartyModel.requests.last.body['model'],
+        h.engine.session.resolvedModel,
       );
     });
   });

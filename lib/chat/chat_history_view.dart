@@ -875,6 +875,14 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
     _itemCountSeen = _feed.itemCount;
     _seenItems = _contentCount;
     _statusShown = _statusShowing;
+    _previewsSeen = {
+      for (var index = 0; index < _contentCount; index++)
+        if (_feed.itemAt(index) case ToolCallItem(
+          status: ToolStatus.running,
+          :final previewCode,
+        ))
+          index: previewCode,
+    };
     _appearing.clear();
     _endHandoff();
   }
@@ -940,6 +948,29 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
   /// The feed's items, as last seen: a change that keeps their number
   /// (and the status row as it was) only streams words.
   int _itemCountSeen = 0;
+
+  /// The running file previews shown at the last feed notification. Unlike
+  /// ordinary answer text, a preview is a visible tool-progress surface and
+  /// must not wait behind the word-stream cooldown.
+  Map<int, String?> _previewsSeen = const {};
+
+  bool _runningPreviewChanged() {
+    final current = <int, String?>{};
+    for (var index = 0; index < _contentCount; index++) {
+      final item = _feed.itemAt(index);
+      if (item case ToolCallItem(
+        status: ToolStatus.running,
+        :final previewCode,
+      )) {
+        current[index] = previewCode;
+      }
+    }
+    final changed =
+        current.length != _previewsSeen.length ||
+        current.entries.any((entry) => _previewsSeen[entry.key] != entry.value);
+    _previewsSeen = current;
+    return changed;
+  }
 
   bool get _watched =>
       _atBottom &&
@@ -2901,7 +2932,9 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
       _toReplyStart = true;
     }
     if (ended) _toReplyStart = false;
+    final previewChanged = _runningPreviewChanged();
     final wordsOnly =
+        !previewChanged &&
         _feed.isStreaming &&
         !startedStreaming &&
         moved == 0 &&

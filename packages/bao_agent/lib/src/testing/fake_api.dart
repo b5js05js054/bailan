@@ -17,20 +17,24 @@ class HttpTrouble extends Trouble {
     this.status, {
     this.type = 'api_error',
     this.message = 'trouble',
+    this.code,
     this.headers = const {},
   });
 
   final int status;
   final String type;
   final String message;
+  final String? code;
   final Map<String, String> headers;
 }
 
 /// Starts the answer, then sends an `error` event.
 class StreamTrouble extends Trouble {
-  const StreamTrouble(this.type);
+  const StreamTrouble(this.type, {this.message = 'Overloaded', this.code});
 
   final String type;
+  final String message;
+  final String? code;
 }
 
 /// Starts the answer, then ends it before its end.
@@ -125,6 +129,7 @@ class FakeApi {
             :final status,
             :final type,
             :final message,
+            :final code,
             headers: final extra,
           ):
             response.statusCode = status;
@@ -133,11 +138,15 @@ class FakeApi {
             response.write(
               jsonEncode({
                 'type': 'error',
-                'error': {'type': type, 'message': message},
+                'error': {
+                  'type': type,
+                  'message': message,
+                  if (code != null) 'code': code,
+                },
               }),
             );
             return;
-          case StreamTrouble(:final type):
+          case StreamTrouble(:final type, :final message, :final code):
             _sse(response);
             _event(
               response,
@@ -149,7 +158,11 @@ class FakeApi {
             );
             _event(response, {
               'type': 'error',
-              'error': {'type': type, 'message': 'Overloaded'},
+              'error': {
+                'type': type,
+                'message': message,
+                if (code != null) 'code': code,
+              },
             });
             return;
           case Cut():

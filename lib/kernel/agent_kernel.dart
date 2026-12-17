@@ -306,6 +306,10 @@ abstract interface class RevertsChanges {
 /// Told of each file the agent (or one of its subagents) edits as it edits
 /// it: what the review of its changes keeps.
 abstract interface class EditWatch {
+  /// Checks that a prepared file edit may proceed without starting review
+  /// bookkeeping. Used by tools that prepare an edit before they write it.
+  Future<void> beforeStreamEdit(String path);
+
   /// The agent is about to write [path] (absolute): it writes once this
   /// completes.
   Future<void> beforeEdit(String path);

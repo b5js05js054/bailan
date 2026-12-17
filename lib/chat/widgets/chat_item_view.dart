@@ -127,6 +127,7 @@ class ChatItemView extends StatelessWidget {
         :final input,
         :final status,
         :final output,
+        :final previewCode,
         :final images,
         :final imageFiles,
       ) =>
@@ -141,6 +142,7 @@ class ChatItemView extends StatelessWidget {
           input: input,
           status: status,
           output: output,
+          previewCode: previewCode,
           images: images,
           imageFiles: imageFiles,
           expanded: expanded,
@@ -341,9 +343,11 @@ bool isStep(ChatItem item) => switch (item) {
 };
 
 /// Whether a step is open unless opened or closed by hand: a thought while
-/// it streams. Tool calls stay closed (opening and closing as they start
-/// and end would flicker): a picture's shows small after its line.
+/// it streams, or a file preview while its proposed contents are being written.
+/// Other tool calls stay closed: a picture shows small after its line.
 bool defaultExpanded(ChatItem item) => switch (item) {
   ThinkingItem(:final streaming) => streaming,
+  ToolCallItem(status: ToolStatus.running, previewCode: String()) => true,
+  CodeDiffItem(streamed: true) => true,
   _ => false,
 };
